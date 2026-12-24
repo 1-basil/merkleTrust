@@ -3,7 +3,7 @@
 //   node tests/e2e/ui_smoke.mjs <base-url> <screenshot-dir> "<name>=<scan-id> ..."
 //
 // Uses the Chrome DevTools Protocol directly (Node 22+ built-in WebSocket; no npm
-// packages). Signs in as admin/admin-password-123 (create it with scripts/manage_users),
+// packages). Signs in as admin with $ADMIN_PASSWORD, or admin-password-123 (create it with scripts/manage_users),
 // visits every route at desktop and phone width, opens a file's Merkle proof, filters the
 // findings, verifies a report, a trusted version and the audit log, and fails on any
 // console error, uncaught exception, CSP violation or horizontal overflow.
@@ -44,7 +44,7 @@ ws.addEventListener('message', (ev) => {
   if (msg.method === 'Runtime.exceptionThrown') problems.push(`${label} exception: ${msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text}`);
   if (msg.method === 'Log.entryAdded' && ['error', 'warning'].includes(msg.params.entry.level)) {
     const t = msg.params.entry.text;
-    if (!/favicon/.test(t) && !/401 \(Unauthorized\)/.test(t)) problems.push(`${label} log ${msg.params.entry.level}: ${t}`);
+    if (!/favicon/.test(t) && !/401 \((Unauthorized)?\)/.test(t)) problems.push(`${label} log ${msg.params.entry.level}: ${t}`);
   }
 });
 const send = (method, params = {}) => new Promise((resolve, reject) => {
@@ -99,7 +99,7 @@ for (const [vp, metrics] of [['desktop', { width: 1366, height: 900, deviceScale
   await setValue('input[autocomplete="username"]', 'admin'); await setValue('input[type="password"]', 'wrong-password');
   await clickText('button', 'Sign in');
   await waitFor('[role="alert"]');
-  await setValue('input[type="password"]', 'admin-password-123');
+  await setValue('input[type="password"]', process.env.ADMIN_PASSWORD || 'admin-password-123');
   await clickText('button', 'Sign in');
   await waitFor('header');                            // the top bar only renders once a user is signed in
 

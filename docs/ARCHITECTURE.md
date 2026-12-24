@@ -419,7 +419,7 @@ docs/           this document, threat model, report, testing, demo, viva
 
 | Part | Host | Configuration |
 |---|---|---|
-| API | Railway, from `Dockerfile` | `railway.json`; persistent volume mounted at `/data` |
+| API | Railway, from `Dockerfile` | `.railway/railway.ts` (`npm ci` in `.railway/`, then `railway config plan` and `railway config apply`); persistent volume mounted at `/data` |
 | Web app | Vercel, from `frontend/` | `frontend/vercel.json`; `VITE_API_BASE` = the API's origin, set at build time |
 
 The browser calls the API directly, so uploads do not pass through Vercel. The API
@@ -431,4 +431,5 @@ start without a key), `MERKLETRUST_CORS_ORIGINS`, and for the first start
 `MERKLETRUST_BOOTSTRAP_ADMIN_USERNAME` / `MERKLETRUST_BOOTSTRAP_ADMIN_PASSWORD`, which create
 one administrator while no account exists and are ignored afterwards. Run one replica: the
 database is a SQLite file, and the job queue, rate limits and append lock are in memory.
+Deploy the API with `railway up` and the web app with `vercel deploy --prod` from `frontend/`.
 There is no Android emulator on the server, so dynamic analysis is off there.
