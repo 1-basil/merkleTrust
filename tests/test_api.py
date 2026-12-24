@@ -333,6 +333,84 @@ def test_bootstrap_admin_is_created_once(make_client):
     assert again.post("/api/v1/auth/login", json=login).status_code == 200
 
 
+# --------------------------------------------------- guest account --
+
+GUEST_APK = os.path.join(os.path.dirname(__file__), "fixtures", "apks", "signed_v1v2_ec.apk")
+GUEST = {"username": "guest", "password": "public-guest-pass"}
+
+
+def guest_client(make_client, **extra):
+    from pydantic import SecretStr
+    c = make_client(guest_username=GUEST["username"], guest_password=SecretStr(GUEST["password"]), **extra)
+    r = c.post("/api/v1/auth/login", json=GUEST)
+    assert r.status_code == 200, r.text
+    return c, {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def test_guest_is_off_by_default(client):
+    assert client.get("/api/v1/auth/guest").json() == {"guest": None}
+
+
+def test_guest_can_check_files_but_not_administer(make_client, users):
+    c, h = guest_client(make_client)
+    assert c.get("/api/v1/auth/guest").json()["guest"] == {**GUEST, "max_upload_mb": 25}
+    assert upload(c, h, GUEST_APK).json()["status"] == "done"
+    assert upload(c, h, GUEST_APK, url="/api/v1/baselines").status_code == 403
+
+
+def test_guest_settings_are_applied_at_every_start(make_client, users):
+    from pydantic import SecretStr
+    c, h = guest_client(make_client)
+    changed = make_client(guest_username="guest", guest_password=SecretStr("another-guest-pass"))
+    assert changed.post("/api/v1/auth/login", json=GUEST).status_code == 401
+    assert changed.post("/api/v1/auth/login", json={**GUEST, "password": "another-guest-pass"}).status_code == 200
+    off = make_client(guest_username="guest")
+    assert off.get("/api/v1/auth/guest").json() == {"guest": None}
+    assert off.get("/api/v1/auth/me", headers=h).status_code == 401  # existing guest sessions end too
+
+
+def test_guest_can_never_be_an_administrator(make_client, users):
+    from pydantic import SecretStr
+    c = make_client(guest_username="alice", guest_password=SecretStr("public-guest-pass"))
+    assert c.get("/api/v1/auth/guest").json() == {"guest": None}
+    assert c.post("/api/v1/auth/login", json={"username": "alice", "password": "public-guest-pass"}).status_code == 401
+    auth(c, "alice")  # her own password still works
+
+
+def test_guest_does_not_see_addresses_or_failed_usernames(make_client, users):
+    c, h = guest_client(make_client)
+    c.post("/api/v1/auth/login", json={"username": "my-secret-typed-here", "password": "x"})
+    items = c.get("/api/v1/audit/blocks", headers=h).json()["items"]
+    one = [c.get(f"/api/v1/audit/blocks/{b['index']}", headers=h).text for b in items]
+    assert not any("testclient" in t or "my-secret-typed-here" in t for t in [str(items), *one])
+    assert all(b["verification"]["valid"] for b in items)
+    assert "testclient" in c.get("/api/v1/audit/blocks", headers=auth(c, "alice")).text
+
+
+def test_guest_files_are_limited_and_not_kept(make_client, users, tmp_path, monkeypatch):
+    import api.routers.scans as scans
+    c, h = guest_client(make_client, data_dir=tmp_path / "guestdata", guest_max_upload_mb=1)
+    stored = lambda: [p for p in (tmp_path / "guestdata" / "quarantine").iterdir()]
+    scan = upload(c, h, GUEST_APK).json()
+    assert scan["status"] == "done" and stored() == []
+    assert c.post(f"/api/v1/scans/{scan['id']}/verify", headers=h).json()["valid"]  # the report outlives the file
+    upload(c, auth(c, "bob"), GUEST_APK)
+    upload(c, h, GUEST_APK)
+    assert len(stored()) == 1  # bob's copy is kept
+    big = tmp_path / "big.png"
+    big.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * (1024 * 1024 + 1))
+    assert upload(c, h, big).status_code == 413
+    monkeypatch.setattr(scans, "GUEST_MIN_FREE_BYTES", 1 << 62)
+    assert upload(c, h, GUEST_APK).status_code == 503 and upload(c, auth(c, "bob"), GUEST_APK).status_code == 202
+
+
+def test_guest_verifications_are_limited(make_client, users):
+    c, h = guest_client(make_client)
+    codes = [c.post("/api/v1/audit/verify", headers=h).status_code for _ in range(21)]
+    assert codes == [200] * 20 + [429]
+    assert c.post("/api/v1/audit/verify", headers=auth(c, "bob")).status_code == 200
+
+
 # ------------------------------------------- errors, headers, CORS --
 
 def test_error_format_and_request_id(client):

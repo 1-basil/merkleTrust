@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from api.deps import CurrentUser, current_user, get_db
+from api.deps import CurrentUser, current_user, get_db, limit_guest
 from api.errors import ApiError
 from core import audit
 from core.crypto import get_keyring, public_key_pem
@@ -16,6 +16,16 @@ router = APIRouter(prefix="/audit", tags=["audit"])
 NOTICE = ("Every entry is signed and contains the fingerprint of the entry before it, so editing, removing or "
           "reordering past entries is detected. Removing only the newest entries is detected by comparing with a "
           "signed head saved outside this server.")
+
+
+def _entry(block, verification: dict, user: CurrentUser) -> dict:
+    """An entry as this user may see it. The guest password is public, so guests do not see
+    who signed in from where; the stored entry and its verification are unaffected."""
+    data = audit.block_to_dict(block, verification)
+    if user.is_guest:
+        hidden = {"ip"} | ({"username"} if block.event_type == "LOGIN_FAILED" else set())
+        data["payload"] = {k: "hidden from guests" if k in hidden else v for k, v in data["payload"].items()}
+    return data
 
 
 def _verification(db: Session, expected_head: dict | None = None) -> dict:
@@ -32,7 +42,7 @@ def merkle_root(_user: CurrentUser = Depends(current_user)):
 @router.get("/blocks")
 def list_blocks(limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
                 event_type: str | None = Query(None, max_length=48),
-                _user: CurrentUser = Depends(current_user), db: Session = Depends(get_db)):
+                user: CurrentUser = Depends(current_user), db: Session = Depends(get_db)):
     """Blocks, newest first, each with its verification result."""
     blocks = audit.all_blocks(db)
     result = audit.verify_chain(blocks, get_keyring())
@@ -43,18 +53,18 @@ def list_blocks(limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=
         "total": len(chosen),
         "chain": {k: result[k] for k in ("valid", "length", "first_invalid_index", "head", "merkle_root",
                                          "summary")},
-        "items": [audit.block_to_dict(b, status[b.block_index]) for b in chosen[offset:offset + limit]],
+        "items": [_entry(b, status[b.block_index], user) for b in chosen[offset:offset + limit]],
     }
 
 
 @router.get("/blocks/{index}")
-def get_block(index: int, _user: CurrentUser = Depends(current_user), db: Session = Depends(get_db)):
+def get_block(index: int, user: CurrentUser = Depends(current_user), db: Session = Depends(get_db)):
     blocks = audit.all_blocks(db)
     position = next((i for i, b in enumerate(blocks) if b.block_index == index), None)
     if position is None:
         raise ApiError(404, "Entry not found.")
     result = audit.verify_chain(blocks, get_keyring())
-    return audit.block_to_dict(blocks[position], result["blocks"][position])
+    return _entry(blocks[position], result["blocks"][position], user)
 
 
 @router.get("/blocks/{index}/proof")
@@ -69,7 +79,7 @@ class VerifyRequest(BaseModel):
     expected_head: dict | None = Field(default=None, description="A previously saved signed head['head']")
 
 
-@router.post("/verify")
+@router.post("/verify", dependencies=[Depends(limit_guest)])
 def verify_chain(body: VerifyRequest | None = None, user: CurrentUser = Depends(current_user),
                  db: Session = Depends(get_db)):
     """Verify every block (and optionally compare with a saved head). The check itself is recorded."""

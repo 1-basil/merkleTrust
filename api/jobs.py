@@ -13,11 +13,13 @@ stays pending forever. In tests (job_execution="inline") jobs run synchronously.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from pathlib import Path
 
-from sqlalchemy import update
+from sqlalchemy import or_, select, update
 
 from core.config import Settings
 from core.orchestrator import run_job
@@ -93,4 +95,21 @@ class JobRunner:
                 job.completed_at = datetime.now(timezone.utc)
                 db.commit()
         finally:
+            try:
+                self._discard_guest_upload(db, job_id, apk_path)
+            except Exception:
+                log.exception("job %s: the guest upload was not removed", job_id)
             db.close()
+
+    def _discard_guest_upload(self, db, job_id: str, path: str) -> None:
+        """Anyone can upload as the guest, so those files are not kept once analysed. The report
+        stays. A file that a named account also uploaded, or that another job still needs, is kept."""
+        job = db.get(Job, job_id)
+        if job is None or not self.settings.guest_username or job.submitted_by != self.settings.guest_username:
+            return
+        needed = db.scalars(select(Job.id).where(
+            Job.apk_sha256 == job.apk_sha256, Job.id != job_id,
+            or_(Job.submitted_by != job.submitted_by, Job.status.in_(("queued", "running"))))).first()
+        if needed is None and Path(path).is_file():
+            os.chmod(path, 0o600)  # stored read-only, which Windows refuses to delete
+            os.unlink(path)

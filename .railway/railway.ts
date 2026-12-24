@@ -15,6 +15,8 @@ export default defineRailway(() => {
     env: {
       MERKLETRUST_SIGNING_KEY_PEM: preserve(),
       MERKLETRUST_CORS_ORIGINS: preserve(),
+      MERKLETRUST_GUEST_USERNAME: preserve(),
+      MERKLETRUST_GUEST_PASSWORD: preserve(),
       MERKLETRUST_BOOTSTRAP_ADMIN_USERNAME: preserve(),
       MERKLETRUST_BOOTSTRAP_ADMIN_PASSWORD: preserve(),
     },

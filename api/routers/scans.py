@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,7 +13,7 @@ from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from api.deps import CurrentUser, current_user, get_db, rate_limited, settings_dep
+from api.deps import CurrentUser, current_user, get_db, limit_guest, rate_limited, settings_dep
 from api.errors import ApiError
 from api.jobs import QueueFull
 from api.uploads import quarantine, receive_apk
@@ -26,6 +27,7 @@ from core.orchestrator import STAGES
 from db.models import ApkFile, EngineStatus, Job, TrustScore
 
 router = APIRouter(prefix="/scans", tags=["scans"])
+GUEST_MIN_FREE_BYTES = 150 * 1024 * 1024  # below this, only named accounts may upload
 
 
 def _job_or_404(db: Session, scan_id: str) -> Job:
@@ -80,7 +82,13 @@ def create_scan(request: Request, file: UploadFile = File(...), user: CurrentUse
                 db: Session = Depends(get_db), settings: Settings = Depends(settings_dep),
                 _rl: None = Depends(rate_limited("upload", lambda s: s.upload_rate_per_minute, by="user"))):
     """Upload an APK, image, audio/video, web page or PDF. Returns immediately with a scan id; poll GET /scans/{id}."""
-    with receive_apk(file, settings.max_upload_mb * 1024 * 1024, Path(settings.data_dir) / "tmp",
+    max_mb = settings.max_upload_mb
+    if user.is_guest:
+        max_mb = min(max_mb, settings.guest_max_upload_mb)
+        Path(settings.data_dir).mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(settings.data_dir).free < GUEST_MIN_FREE_BYTES:
+            raise ApiError(503, "Guest uploads are paused because the server is low on storage.", code="storage_low")
+    with receive_apk(file, max_mb * 1024 * 1024, Path(settings.data_dir) / "tmp",
                      allow_content=True) as received:
         stored = quarantine(received, Path(settings.quarantine_dir))
     if db.get(ApkFile, received.sha256) is None:
@@ -132,7 +140,7 @@ def get_report(scan_id: str, _user: CurrentUser = Depends(current_user), db: Ses
     return {"scan": summarize(job), **_load_reports(job, settings)}
 
 
-@router.post("/{scan_id}/verify")
+@router.post("/{scan_id}/verify", dependencies=[Depends(limit_guest)])
 def verify_scan(scan_id: str, user: CurrentUser = Depends(current_user), db: Session = Depends(get_db),
                 settings: Settings = Depends(settings_dep)):
     """Prove the stored report is exactly the one sealed in the audit chain (records the check)."""

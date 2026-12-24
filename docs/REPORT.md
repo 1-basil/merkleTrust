@@ -193,7 +193,7 @@ faster without weakening durability. ER diagram: [ARCHITECTURE.md §6](ARCHITECT
 
 ## 17. API design
 
-29 endpoints under `/api/v1` covering authentication, scans (upload, status, report,
+30 endpoints under `/api/v1` covering authentication, scans (upload, status, report,
 verification, per-file Merkle proof), baselines (enrol, approve, reject, revoke, verify,
 proof), the audit chain (blocks, verification, signed head, public keys)
 and the dashboard. No route alters an existing audit entry. Every state change is authorised and

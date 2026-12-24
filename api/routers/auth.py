@@ -34,6 +34,15 @@ def login(body: LoginRequest, request: Request, db: Session = Depends(get_db),
             "user": {"username": user.username, "role": user.role}}
 
 
+@router.get("/guest")
+def guest_account(request: Request, settings: Settings = Depends(settings_dep)):
+    """The shared guest sign-in, if this server offers one. Public on purpose: the sign-in page shows it."""
+    if not getattr(request.app.state, "guest_ready", False):
+        return {"guest": None}
+    return {"guest": {"username": settings.guest_username, "password": settings.guest_password.get_secret_value(),
+                      "max_upload_mb": min(settings.guest_max_upload_mb, settings.max_upload_mb)}}
+
+
 @router.post("/logout", status_code=204)
 def logout(user: CurrentUser = Depends(current_user), db: Session = Depends(get_db)):
     session = db.merge(user.session)

@@ -35,7 +35,7 @@ from api.errors import ApiError, install_error_handlers
 from api.jobs import JobRunner
 from api.routers import audit as audit_router
 from api.routers import auth, baselines, dashboard, scans
-from api.security import create_user
+from api.security import create_user, hash_password, verify_password
 from core.config import Settings, get_settings
 from core.crypto import get_keyring, get_signer
 from core.logging_setup import configure_logging, request_id_var
@@ -101,6 +101,39 @@ def _bootstrap_admin(settings: Settings) -> None:
     log.info("created the first administrator from the bootstrap settings")
 
 
+def _sync_guest(settings: Settings) -> bool:
+    """Make the shared guest account match the settings. True if guests can sign in.
+
+    The settings are the only source: a changed password applies at the next start, and a
+    username without a password disables the account and ends its sessions. An
+    administrator's name is refused, because the guest password is shown to everyone.
+    """
+    name, secret = settings.guest_username, settings.guest_password
+    if not name:
+        return False
+    password = secret.get_secret_value() if secret else ""
+    with session_scope() as db:
+        user = db.scalars(select(User).where(User.username == name)).first()
+        if user is not None and user.role != "analyst":
+            log.error("the guest account was not enabled: that username belongs to an administrator")
+            return False
+        if not password:
+            if user is not None:
+                user.active = False
+            return False
+        try:
+            if user is None:
+                create_user(db, name, password, "analyst")
+            elif not verify_password(password, user.password_hash):
+                user.password_hash = hash_password(password)
+        except ValueError as exc:
+            log.error("the guest account was not enabled: %s", exc)
+            return False
+        if user is not None:
+            user.active = True
+    return True
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     runner = JobRunner(settings)
@@ -112,6 +145,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.auto_migrate:
             init_db()
         _bootstrap_admin(settings)
+        app.state.guest_ready = _sync_guest(settings)
         runner.recover_interrupted()
         runner.start()
         log.info("MerkleTrust API started (env=%s)", settings.env)

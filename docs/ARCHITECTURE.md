@@ -331,6 +331,7 @@ without echoing input). Interactive docs at `/api/docs` outside production.
 |---|---|---|---|
 | POST | `/api/v1/auth/login` | public, rate-limited | Sign in; returns a bearer token |
 | POST | `/api/v1/auth/logout` | user | Revoke the current session |
+| GET | `/api/v1/auth/guest` | public | The shared guest sign-in, or null when it is off |
 | GET | `/api/v1/auth/me` | user | Current user and role |
 | POST | `/api/v1/scans` | user, rate-limited | Upload an APK, image, audio/video, web page or PDF (202 + scan id) |
 | GET | `/api/v1/scans` | user | Scan history (paginated, filter by package) |
@@ -432,4 +433,12 @@ start without a key), `MERKLETRUST_CORS_ORIGINS`, and for the first start
 one administrator while no account exists and are ignored afterwards. Run one replica: the
 database is a SQLite file, and the job queue, rate limits and append lock are in memory.
 Deploy the API with `railway up` and the web app with `vercel deploy --prod` from `frontend/`.
+
+`MERKLETRUST_GUEST_USERNAME` / `MERKLETRUST_GUEST_PASSWORD` turn on a shared guest account whose
+sign-in the web app shows to everyone. It has the analyst role, so it cannot change trusted
+versions, and it sees every result in the history. Guest files are limited to 25 MB and deleted
+after the check, guest uploads stop when storage is low, and guests do not see IP addresses or
+failed usernames in the audit log. The variables are applied at every start; remove only the
+password to switch the account off.
+
 There is no Android emulator on the server, so dynamic analysis is off there.

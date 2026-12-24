@@ -3,6 +3,7 @@ import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import FileTree from '../components/FileTree.jsx';
 import Mark from '../components/Mark.jsx';
 import { Barcode, Button, ErrorBox, FIELD, Notice } from '../components/ui.jsx';
+import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.jsx';
 
 // A real result: the demo app's approved build 1.2.0 against a patched copy (scripts/seed_demo.py).
@@ -26,6 +27,23 @@ const EXAMPLE = {
   },
 };
 
+// The guest sign-in is public and comes from the server, so changing it there changes it here.
+function GuestAccess({ guest, busy, disabled, onEnter }) {
+  return (
+    <section aria-label="Guest access" className="mt-8 border-t border-line-strong pt-6">
+      <h2 className="text-base">Just looking? Use the guest account</h2>
+      <dl className="mt-3 grid grid-cols-[88px_minmax(0,1fr)] gap-y-1">
+        <dt className="text-ink-2">Username</dt><dd className="break-all font-mono text-[13px] leading-5">{guest.username}</dd>
+        <dt className="text-ink-2">Password</dt><dd className="break-all font-mono text-[13px] leading-5">{guest.password}</dd>
+      </dl>
+      <Button variant="secondary" className="mt-4 w-full" loading={busy} disabled={disabled} onClick={onEnter}>Continue as guest</Button>
+      <p className="mt-3 text-[13px] leading-5 text-ink-3">
+        Everyone who signs in can see the name and result of what you check. Files up to {guest.max_upload_mb} MB, deleted after the check.
+      </p>
+    </section>
+  );
+}
+
 function RootLine({ label, value, tone }) {
   return (
     <div className="flex items-center gap-4">
@@ -42,23 +60,32 @@ export default function Login() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(null); // 'account' or 'guest'
+  const [guest, setGuest] = useState(null);
   const target = location.state?.from || '/scan';
 
   useEffect(() => { document.title = 'Sign in · MerkleTrust'; }, []);
+  useEffect(() => {
+    let alive = true;
+    api.get('/auth/guest').then((r) => alive && setGuest(r.guest), () => { /* no guest access to offer */ });
+    return () => { alive = false; };
+  }, []);
   if (user) return <Navigate to={target} replace />;
 
-  const submit = async (e) => {
-    e.preventDefault();
-    setBusy(true);
+  const enter = async (kind, name, secret) => {
+    setBusy(kind);
     setError(null);
     try {
-      await login(username, password);
+      await login(name, secret);
       navigate(target, { replace: true });
     } catch (err) {
       setError(err);
-      setBusy(false);
+      setBusy(null);
     }
+  };
+  const submit = (e) => {
+    e.preventDefault();
+    enter('account', username, password);
   };
 
   return (
@@ -82,9 +109,10 @@ export default function Login() {
               <input className={FIELD} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
             </label>
             <ErrorBox error={error} />
-            <Button type="submit" className="w-full" loading={busy}>Sign in</Button>
+            <Button type="submit" className="w-full" loading={busy === 'account'} disabled={busy !== null}>Sign in</Button>
           </form>
           <p className="mt-4 text-[13px] text-ink-3">Accounts are created by an administrator</p>
+          {guest && <GuestAccess guest={guest} busy={busy === 'guest'} disabled={busy !== null} onEnter={() => enter('guest', guest.username, guest.password)} />}
         </div>
       </div>
 

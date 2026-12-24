@@ -25,6 +25,10 @@ All settings use the ``MERKLETRUST_`` prefix and may also be placed in a local
     MERKLETRUST_JOB_EXECUTION         "thread" (default) or "inline" (tests: run synchronously)
     MERKLETRUST_BOOTSTRAP_ADMIN_USERNAME / MERKLETRUST_BOOTSTRAP_ADMIN_PASSWORD
                                       administrator created at startup while no account exists
+    MERKLETRUST_GUEST_USERNAME / MERKLETRUST_GUEST_PASSWORD
+                                      shared guest account, shown to everyone on the sign-in page.
+                                      Applied at every start; remove only the password to switch it off
+    MERKLETRUST_GUEST_MAX_UPLOAD_MB   maximum upload size for that account (default 25)
     MERKLETRUST_AUTO_MIGRATE          apply database migrations at startup (default true)
     MERKLETRUST_LOG_LEVEL / MERKLETRUST_LOG_JSON
 
@@ -69,6 +73,9 @@ class Settings(BaseSettings):
     job_execution: Literal["thread", "inline"] = "thread"
     bootstrap_admin_username: str | None = None
     bootstrap_admin_password: SecretStr | None = None
+    guest_username: str | None = None
+    guest_password: SecretStr | None = None
+    guest_max_upload_mb: int = 25
     auto_migrate: bool = True
     log_level: str = "INFO"
     log_json: bool = True

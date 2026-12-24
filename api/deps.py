@@ -15,6 +15,8 @@ from core.config import Settings, get_settings
 from db.database import SessionLocal, get_engine
 from db.models import AuthSession
 
+GUEST_VERIFY_PER_MINUTE = 20
+
 
 def get_db() -> Iterator[Session]:
     get_engine()
@@ -36,13 +38,15 @@ class CurrentUser:
     username: str
     role: str
     session: AuthSession
+    is_guest: bool = False  # the shared account whose password is public
 
     @property
     def is_admin(self) -> bool:
         return self.role == "admin"
 
 
-def current_user(request: Request, db: Session = Depends(get_db)) -> CurrentUser:
+def current_user(request: Request, db: Session = Depends(get_db),
+                 settings: Settings = Depends(settings_dep)) -> CurrentUser:
     header = request.headers.get("authorization", "")
     scheme, _, token = header.partition(" ")
     if scheme.lower() != "bearer" or not token:
@@ -53,7 +57,8 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> CurrentUser
                        headers={"WWW-Authenticate": "Bearer"})
     user = session.user
     request.state.username = user.username
-    return CurrentUser(user.id, user.username, user.role, session)
+    request.state.is_guest = user.username == settings.guest_username
+    return CurrentUser(user.id, user.username, user.role, session, request.state.is_guest)
 
 
 def require_admin(user: CurrentUser = Depends(current_user)) -> CurrentUser:
@@ -71,9 +76,18 @@ def rate_limited(bucket: str, per_minute: Callable[[Settings], int], by: str = "
     """Dependency factory: 429 when the caller exceeds `per_minute` requests in `bucket`."""
     def dependency(request: Request, settings: Settings = Depends(settings_dep)) -> None:
         who = getattr(request.state, "username", None) if by == "user" else None
+        if who and getattr(request.state, "is_guest", False):
+            who = f"{who}@{client_ip(request)}"  # many people share this account: count each address
         key = f"{bucket}:{who or client_ip(request)}"
         retry = limiter.hit(key, per_minute(settings))
         if retry is not None:
             raise ApiError(429, "Too many requests. Please wait and try again.",
                            headers={"Retry-After": str(int(retry) + 1)})
     return dependency
+
+
+def limit_guest(request: Request, user: CurrentUser = Depends(current_user)) -> None:
+    """Every verification adds an audit entry, so the public account may only do so many."""
+    if user.is_guest and (retry := limiter.hit(f"guest-verify:{client_ip(request)}", GUEST_VERIFY_PER_MINUTE)) is not None:
+        raise ApiError(429, "Too many requests. Please wait and try again.",
+                       headers={"Retry-After": str(int(retry) + 1)})
