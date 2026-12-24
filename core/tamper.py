@@ -189,9 +189,10 @@ def run(job_id: str, ctx: JobContext) -> dict:
     cert_sha = (static.get("certificate") or {}).get("sha256")
     if cert_sha:
         from core.repository import certificate_reuse, default_ledger_path
-        reuse = certificate_reuse(ctx.config.get("ledger_path") or default_ledger_path(), cert_sha)
+        reuse = certificate_reuse(ctx.config.get("ledger_path") or default_ledger_path(), cert_sha,
+                                  static.get("package_name"))
         if reuse:
-            others = ", ".join(sorted({r["package_name"] or r["job_id"] for r in reuse}))
+            others = ", ".join(r["package_name"] for r in reuse)
             report.setdefault("findings", []).append({
                 "id": "CERT_SIGNER_REUSED", "severity": "medium",
                 "title": f"Signing certificate also used by {len(reuse)} other analysed app(s)",

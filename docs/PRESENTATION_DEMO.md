@@ -32,8 +32,8 @@ down — nothing here is aspirational.
   tree covering everything this instance has ever analysed. `GET
   /api/v1/audit/merkle-root` for the current root; `GET
   /api/v1/scans/{id}/merkle-proof` for one scan's fresh inclusion proof.
-  Shown on the Chain page (root) and the Result page ("Check Merkle
-  inclusion" button).
+  Shown on the Audit log page (root) and checked by "Verify report" on the
+  result page.
 - **Certificate-reuse detection**: a new finding, `CERT_SIGNER_REUSED` —
   flags when this app's signing certificate matches one already seen on a
   differently-named app. Real signal, not cosmetic: shared debug keystores
@@ -54,16 +54,16 @@ down — nothing here is aspirational.
 
 ### Verified on real APKs, through the live API (not just unit tests)
 
-- Baselined the real reference APK (via `scripts/baseline_cli.py` — see §3,
-  baseline enrollment is CLI/API only, not exposed in the UI), then built a
+- Baselined the real reference APK (via `scripts/baseline_cli.py`), then built a
   byte-flipped copy: the system localized the change to exactly `classes.dex`
   out of 741 files, flagged `MODIFIED`/`CRITICAL`, and the tampered copy's
   broken signature also made **Android itself** refuse to install it — two
   independent layers catching the same tamper.
 - Uploaded a real OWASP sample (`AndroGoat.apk`) twice under different
-  filenames: the second upload correctly flagged `CERT_SIGNER_REUSED`
-  against the first, took the risk score to 100, and the Merkle-proof
-  endpoint returned a verified inclusion proof against a 16-leaf tree.
+  filenames: the Merkle-proof endpoint returned a verified inclusion proof
+  against a 16-leaf tree. (That run also flagged `CERT_SIGNER_REUSED` against
+  the app's own earlier scan. That was a false positive and is fixed: only a
+  *different* package with the same certificate counts now.)
 - A scan with no emulator running took **14 seconds** (a real device-wait,
   then an honest "no emulator" finding) — not the ~1-2 seconds it took
   before dynamic analysis defaulted on.
@@ -90,10 +90,6 @@ down — nothing here is aspirational.
   ~20-30 seconds for the observation window. To turn it off for fast
   iteration: `$env:MERKLETRUST_DYNAMIC_ENABLED = "false"` before starting
   the server.
-- **Baseline enrollment and approval are CLI/API only** (`scripts/baseline_cli.py`
-  or `POST /api/v1/baselines`). The Baselines page in the UI is read-only by
-  design — it says so on the page. If you're demoing baseline enrollment live,
-  do it from a terminal, not by looking for a button in the browser.
 - **The ledger's canonical-reproducibility digest is not authenticated by the
   chain.** The chain commits to the exact bytes stored (`sealed_sha256`), which
   is what makes it unbreakable by volatile fields. A secondary digest
@@ -105,9 +101,8 @@ down — nothing here is aspirational.
 - **Frida hooks fire on dangerous-API calls only.** A clean app that never
   calls `DexClassLoader`/`Runtime.exec`/`Cipher` shows zero hooks during the
   observation window — correct, not a bug.
-- **The frontend's Chain page doesn't expose the tamper/restore demo as a
-  button.** Use `scripts/tamper_demo.py` for that — it's the safer,
-  dependency-free option anyway (see Step 3a below).
+- **The app has no button that tampers with its own audit log.** Use
+  `scripts/tamper_demo.py` for that (see Step 3a below).
 
 ---
 
@@ -167,21 +162,17 @@ python -m scripts.manage_users create demo --role admin
 ### Step 2 — the core story: integrity, tamper, scoring (4 minutes)
 
 1. **Upload the reference APK** (`booking-hotelcom-hotelbooking-….apk`) from
-   the "Upload & Scan" page. Watch it take real time, not instant. Walk
-   through the result page: trust score, Merkle root, certificate status,
-   security findings. Say out loud that this is a real commercial APK, not a
+   the "Check a file" page. Watch it take real time, not instant. Walk
+   through the result page: the two answers, findings, fingerprints,
+   certificate, signed record. Say out loud that this is a real commercial APK, not a
    synthetic test file.
-2. **Enroll it as a trusted baseline — from a terminal, not the UI**:
-   ```powershell
-   python -m scripts.baseline_cli enroll booking-hotelcom-hotelbooking-32-63214345-8c8a2f82fdf0275d1e93fd8d7c6db081.apk --by demo
-   python -m scripts.baseline_cli approve 1 --by demo --note "Reference build for the demo"
-   ```
-   Narrate: *"this is deliberately a two-step admin action, and deliberately
-   not a UI button — the old design auto-trusted the first APK it ever saw,
-   which is a poisoning vulnerability we removed."* Then show the Baselines
-   page in the browser — it now lists this as approved.
-3. **Upload the same APK again** through the UI. Verdict: `CLEAN`. It
-   matches its own baseline.
+2. **Make it the trusted version**: "Trusted versions" → **Add official APK**
+   → **Approve**. (`scripts/baseline_cli.py enroll` / `approve` do the same
+   from a terminal.) Narrate: *"this is deliberately a two-step administrator
+   action — the old design auto-trusted the first APK it ever saw, which is a
+   poisoning vulnerability we removed."*
+3. **Upload the same APK again** through the UI. Result: *Matches
+   original*.
 4. **Build a tampered copy and upload it.** Either use a pre-built one, or
    build it live:
    ```powershell
@@ -195,33 +186,29 @@ python -m scripts.manage_users create demo --role admin
    "
    ```
    Upload `tampered_demo.apk` through the UI. Point out on the result page:
-   - Verdict flips to `High risk` / `Differs from the trusted master copy`.
-   - The security findings list shows the app's digital signature is broken
-     and its program code was changed — **exactly** `classes.dex`, none of
+   - The verdict flips to *High risk*, and "Is it the trusted version?" to *No*.
+   - The tree under *What changed* and the findings show the app's digital
+     signature is broken and its program code was changed — **exactly** `classes.dex`, none of
      the app's other files.
    - The signature check independently reports invalid — **because the
      mutation also breaks the real Android signing block**, so Android
      itself would refuse to install this file. Two layers catching the same
      tamper is the strongest point to make here.
-   - Click **"Verify now"**: cryptographically re-checks the signed, sealed
-     record against what's stored right now, live.
-   - Click **"Check Merkle inclusion"**: proves this exact report is one
-     leaf of the repository-wide Merkle tree, with a fresh proof recomputed
-     against the current root — not a cached one from when it was sealed.
+   - Click **Verify report**: re-checks the signed, sealed record against what
+     is stored right now, and proves the report is one leaf of the
+     repository-wide Merkle tree with a proof recomputed against the current
+     root.
 
 ### Step 2b — certificate reuse (2 minutes, a second real, demoable signal)
 
-```powershell
-copy AndroGoat.apk AndroGoat_copy.apk
-```
-
-Upload `AndroGoat.apk`, then upload `AndroGoat_copy.apk`. The second scan's
-security findings include **"Signing certificate also used by other analysed
-apps"** — a real cross-reference against everything this instance has seen,
-computed live, not a canned string. Narrate: *"debug keystores get reused
-across unrelated apps constantly, and malware families reuse signing keys —
-this is exactly the kind of thing a certificate check should be doing, not
-just displaying a fingerprint nobody can act on."*
+Upload `evaluation/dataset/risk_dropper.apk`, then
+`evaluation/dataset/held_stalkerware.apk`: two different apps signed with the same
+key. The second result's findings include **"Signing certificate also used by
+other analysed apps"**, naming the first app — a real cross-reference against
+everything this instance has seen. Uploading the *same* app twice, or its genuine
+update, does not trigger it. Narrate: *"malware families reuse signing keys across
+apps — this is what a certificate check should be doing, not just displaying a
+fingerprint nobody can act on."*
 
 ### Step 3a — the ledger (3 minutes, the mathematically provable part)
 
@@ -239,8 +226,8 @@ runs:
 
 The key sentence: *"the chain seals the exact bytes we stored, not a
 recomputed summary — so there's no volatile field anywhere that can ever
-make a genuine entry look broken."* Then show the Chain page's "Repository-
-wide Merkle root" card: *"and every one of those sealed reports is also a
+make a genuine entry look broken."* Then show the Merkle root on
+the Audit log page: *"and every one of those sealed reports is also a
 leaf in one Merkle tree covering this entire instance's history."*
 
 ### Step 3b — live dynamic analysis (optional, 3 minutes, only if Step 0 worked)

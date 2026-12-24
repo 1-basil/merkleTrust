@@ -1,8 +1,9 @@
-// Client for the MerkleTrust REST API (/api/v1, proxied to the FastAPI backend by Vite).
+// Client for the MerkleTrust REST API (/api/v1). Same origin by default; a build hosted
+// apart from the API sets VITE_API_BASE to the API's origin.
 // The session token is kept in sessionStorage (this tab only) and sent solely in the
 // Authorization header — never as a cookie.
 
-const BASE = (import.meta.env.VITE_API_BASE || '') + '/api/v1';
+const BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '') + '/api/v1';
 const KEY = 'merkletrust.session';
 
 export class ApiError extends Error {
@@ -50,7 +51,7 @@ async function request(method, path, { params, json } = {}) {
       body: json === undefined ? undefined : JSON.stringify(json),
     });
   } catch {
-    throw new ApiError(0, 'network', 'Cannot reach the MerkleTrust server. Is the backend running on port 8000?');
+    throw new ApiError(0, 'network', 'Cannot reach the MerkleTrust server. Check your connection and try again.');
   }
   if (res.status === 204) return null;
   const body = await res.json().catch(() => null);
@@ -84,7 +85,7 @@ export const api = {
         reject(toError(xhr.status, body));
       });
       xhr.addEventListener('error', () =>
-        reject(new ApiError(0, 'network', 'Upload failed: cannot reach the MerkleTrust server.')));
+        reject(new ApiError(0, 'network', 'The upload did not finish: the MerkleTrust server cannot be reached.')));
       const form = new FormData();
       form.append('file', file);
       xhr.send(form);

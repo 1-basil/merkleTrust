@@ -1,11 +1,39 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { Lock, ShieldCheck } from 'lucide-react';
-import { Button, Card, ErrorBox } from '../components/ui.jsx';
+import FileTree from '../components/FileTree.jsx';
+import Mark from '../components/Mark.jsx';
+import { Barcode, Button, ErrorBox, FIELD, Notice } from '../components/ui.jsx';
 import { useAuth } from '../lib/auth.jsx';
 
-const FIELD = 'w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-zinc-100 '
-  + 'placeholder:text-zinc-600 focus:border-emerald-500/60 focus:outline-none';
+// A real result: the demo app's approved build 1.2.0 against a patched copy (scripts/seed_demo.py).
+const EXAMPLE = {
+  trustedRoot: '29f615fa410ef1a66b290218584704af575c4926a52e06ee2d821f4fe51a8c70',
+  uploadedRoot: '391ce1706e5e6b4fdd69cf9dfc76cdaa9e79bedf8a19501f7f706c7aa877db4e',
+  files: [
+    { path: 'AndroidManifest.xml', size: 2180 },
+    { path: 'META-INF/MANIFEST.MF', size: 471 },
+    { path: 'META-INF/RELEASE.EC', size: 681 },
+    { path: 'META-INF/RELEASE.SF', size: 595 },
+    { path: 'assets/config.json', size: 48 },
+    { path: 'assets/payload.bin', size: 4 },
+    { path: 'classes.dex', size: 1284 },
+    { path: 'lib/arm64-v8a/libdemo.so', size: 64 },
+    { path: 'resources.arsc', size: 636 },
+  ],
+  comparison: {
+    modified: [{ path: 'classes.dex', baseline_size: 1276, current_size: 1284 }],
+    added: [{ path: 'assets/payload.bin', current_size: 4 }],
+  },
+};
+
+function RootLine({ label, value, tone }) {
+  return (
+    <div className="flex items-center gap-4">
+      <span className="w-28 shrink-0 text-ink-2">{label}</span>
+      <Barcode value={value} tone={tone} className="min-w-0 flex-1" />
+    </div>
+  );
+}
 
 export default function Login() {
   const { user, expired, login } = useAuth();
@@ -15,8 +43,10 @@ export default function Login() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const target = location.state?.from || '/scan';
 
-  if (user) return <Navigate to={location.state?.from || '/scan'} replace />;
+  useEffect(() => { document.title = 'Sign in · MerkleTrust'; }, []);
+  if (user) return <Navigate to={target} replace />;
 
   const submit = async (e) => {
     e.preventDefault();
@@ -24,50 +54,54 @@ export default function Login() {
     setError(null);
     try {
       await login(username, password);
-      navigate(location.state?.from || '/scan', { replace: true });
+      navigate(target, { replace: true });
     } catch (err) {
       setError(err);
-    } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="mx-auto mt-12 max-w-sm animate-fade-in sm:mt-20">
-      <div className="mb-8 flex flex-col items-center text-center">
-        <span className="mb-4 grid size-12 place-items-center rounded-2xl bg-emerald-500/15 ring-1 ring-emerald-500/30">
-          <ShieldCheck className="size-6 text-emerald-400" aria-hidden="true" />
-        </span>
-        <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">MerkleTrust</h1>
-        <p className="mt-1.5 text-sm text-zinc-400">Prove any file is authentic and untampered.</p>
+    <main className="grid min-h-dvh lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+      <div className="flex flex-col px-6 py-8 sm:px-12 lg:px-16">
+        <p className="flex items-center gap-2.5 text-base font-semibold"><Mark className="size-5" />MerkleTrust</p>
+        <div className="my-auto w-full max-w-[400px] py-12">
+          <h1 className="text-[34px] leading-[1.12] tracking-[-0.02em] sm:text-[40px]">Is this still the app you approved?</h1>
+          <p className="mt-4 text-base leading-6 text-ink-2">
+            MerkleTrust compares an Android app with its approved original, names every file that changed, and keeps a
+            signed record of the result.
+          </p>
+          <form onSubmit={submit} className="mt-10 space-y-4">
+            {expired && <Notice tone="warn">Your session expired. Sign in again to continue.</Notice>}
+            <label className="block">
+              <span className="mb-1.5 block font-medium">Username</span>
+              <input className={FIELD} autoComplete="username" autoCapitalize="none" value={username} onChange={(e) => setUsername(e.target.value)} required />
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block font-medium">Password</span>
+              <input className={FIELD} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+            </label>
+            <ErrorBox error={error} />
+            <Button type="submit" className="w-full" loading={busy}>Sign in</Button>
+          </form>
+          <p className="mt-4 text-[13px] text-ink-3">Accounts are created by an administrator</p>
+        </div>
       </div>
-      <Card className="p-6">
-        <form onSubmit={submit} className="space-y-4">
-          {expired && (
-            <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-              Your session expired. Please sign in again.
-            </p>
-          )}
-          <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-zinc-400">Username</span>
-            <input className={FIELD} autoComplete="username" value={username}
-              onChange={(e) => setUsername(e.target.value)} required />
-          </label>
-          <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-zinc-400">Password</span>
-            <input className={FIELD} type="password" autoComplete="current-password" value={password}
-              onChange={(e) => setPassword(e.target.value)} required />
-          </label>
-          <ErrorBox error={error} />
-          <Button type="submit" className="w-full" loading={busy}>
-            <Lock className="size-4" aria-hidden="true" /> Sign in
-          </Button>
-        </form>
-      </Card>
-      <p className="mt-4 text-center text-xs leading-relaxed text-zinc-500">
-        Accounts are created by an administrator:<br />
-        <code className="text-zinc-400">python -m scripts.manage_users create NAME --role analyst</code>
-      </p>
-    </div>
+
+      <div className="hidden flex-col justify-center border-l border-line bg-surface px-12 py-12 lg:flex xl:px-20">
+        <div className="w-full max-w-[600px]">
+          <h2 className="text-lg">Two of nine files are not the original</h2>
+          <p className="mt-1 text-ink-2">Example result: <span className="font-mono text-[13px]">com.merkletrust.demo</span> 1.2.0 and a patched copy</p>
+          <div className="mt-8"><FileTree files={EXAMPLE.files} comparison={EXAMPLE.comparison} /></div>
+          <div className="mt-8 space-y-3 border-t border-line pt-6">
+            <RootLine label="Approved" value={EXAMPLE.trustedRoot} />
+            <RootLine label="Patched copy" value={EXAMPLE.uploadedRoot} tone="bad" />
+          </div>
+          <p className="mt-4 max-w-[60ch] leading-5 text-ink-2">
+            Each file is a leaf. Any change travels up to the root, so the two fingerprints cannot match.
+          </p>
+        </div>
+      </div>
+    </main>
   );
 }

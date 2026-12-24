@@ -1,29 +1,21 @@
-"""Audit trail — a signed, hash-linked ledger.
-
-Read and verify the chain; administrators can run the tamper demonstration
-(disabled in production) and restore the chain afterwards.
-"""
+"""Audit log: a signed, hash-linked record of every security event. Read-only over HTTP."""
 
 from __future__ import annotations
-
-from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from api.deps import CurrentUser, current_user, get_db, rate_limited, require_admin, settings_dep
+from api.deps import CurrentUser, current_user, get_db
 from api.errors import ApiError
 from core import audit
-from core.config import Settings
 from core.crypto import get_keyring, public_key_pem
 
 router = APIRouter(prefix="/audit", tags=["audit"])
 
-NOTICE = ("Every analysis is written as a signed block that contains the cryptographic fingerprint of the block "
-          "before it, and every sealed report is committed into a Merkle tree spanning everything this instance "
-          "has ever analysed. Altering any stored record breaks the hash chain and the Merkle root — tampering "
-          "is always mathematically detectable.")
+NOTICE = ("Every entry is signed and contains the fingerprint of the entry before it, so editing, removing or "
+          "reordering past entries is detected. Removing only the newest entries is detected by comparing with a "
+          "signed head saved outside this server.")
 
 
 def _verification(db: Session, expected_head: dict | None = None) -> dict:
@@ -60,7 +52,7 @@ def get_block(index: int, _user: CurrentUser = Depends(current_user), db: Sessio
     blocks = audit.all_blocks(db)
     position = next((i for i, b in enumerate(blocks) if b.block_index == index), None)
     if position is None:
-        raise ApiError(404, "Block not found.")
+        raise ApiError(404, "Entry not found.")
     result = audit.verify_chain(blocks, get_keyring())
     return audit.block_to_dict(blocks[position], result["blocks"][position])
 
@@ -70,7 +62,7 @@ def block_proof(index: int, _user: CurrentUser = Depends(current_user), db: Sess
     try:
         return audit.block_inclusion_proof(db, index)
     except IndexError:
-        raise ApiError(404, "Block not found.") from None
+        raise ApiError(404, "Entry not found.") from None
 
 
 class VerifyRequest(BaseModel):
@@ -102,42 +94,3 @@ def trusted_keys(_user: CurrentUser = Depends(current_user)):
     ring = get_keyring()
     return {"algorithm": "ECDSA-P256-SHA256",
             "keys": [{"key_id": k, "public_key_pem": public_key_pem(ring.get(k))} for k in ring.key_ids()]}
-
-
-class TamperRequest(BaseModel):
-    block_index: int = Field(ge=1)
-    mode: Literal["edit_payload", "rewrite_block"] = "edit_payload"
-
-
-def _demo_enabled(settings: Settings = Depends(settings_dep)) -> None:
-    if not settings.demo_enabled:
-        raise ApiError(403, "The tamper demonstration is disabled on this server.")
-
-
-@router.post("/demo/tamper", dependencies=[Depends(_demo_enabled),
-                                           Depends(rate_limited("demo", lambda s: 30))])
-def demo_tamper(body: TamperRequest, admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
-    """DEMO: alter a stored block as an attacker with database access would; then verify to see the failure."""
-    if not _verification(db)["valid"]:
-        raise ApiError(409, "The chain is already broken; restore it first.", code="invalid_state")
-    if db.get(audit.AuditBlock, body.block_index) is None:
-        raise ApiError(404, "Block not found.")
-    # Record the demonstration first, so the tampered block is never the head and
-    # restore_tampered() returns the chain to an exactly valid state.
-    with audit.APPEND_LOCK:
-        audit.append_event(db, "AUDIT_TAMPER_DEMO", admin.username,
-                           {"block_index": body.block_index, "mode": body.mode})
-        audit.simulate_tamper(db, body.block_index, body.mode)
-        db.commit()
-    return {"tampered_block": body.block_index, "mode": body.mode, **_verification(db)}
-
-
-@router.post("/demo/restore", dependencies=[Depends(_demo_enabled)])
-def demo_restore(admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
-    restored = audit.restore_tampered(db)
-    db.commit()
-    result = _verification(db)
-    if restored and result["valid"]:
-        audit.record_event("AUDIT_RESTORED", admin.username, {"restored_blocks": restored})
-        result = _verification(db)
-    return {"restored_blocks": restored, **result}

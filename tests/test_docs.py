@@ -50,6 +50,8 @@ def test_cited_files_and_functions_exist():
     pattern = re.compile(r"`((?:core|api|db|scripts|tests|frontend|migrations)/[\w./-]+?)(?:::(\w+))?`")
     for doc in DOCS:
         for path, func in pattern.findall(_text(doc)):
+            if path.startswith("frontend/dist"):
+                continue                                   # build output, not in a fresh clone
             target = ROOT / path
             assert target.exists(), f"{doc.name} cites missing file {path}"
             if func:

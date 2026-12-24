@@ -185,7 +185,7 @@ CORS allow-list without credentials; rate limiting on sign-in and upload. See
 ## 16. Database design
 
 Nine tables: users, auth_sessions, apk_files, jobs, engine_status, trust_scores,
-trusted_baselines, audit_blocks, audit_tamper_backups — with foreign keys, uniqueness and
+trusted_baselines, audit_blocks — with foreign keys, uniqueness and
 check constraints, and indexes on lookup columns. Schema changes are managed by Alembic.
 SQLite runs in WAL mode with `synchronous=FULL`; profiling showed the default rollback
 journal dominated request time, and the change made a small-APK scan about ten times
@@ -193,23 +193,24 @@ faster without weakening durability. ER diagram: [ARCHITECTURE.md §6](ARCHITECT
 
 ## 17. API design
 
-31 endpoints under `/api/v1` covering authentication, scans (upload, status, report,
+29 endpoints under `/api/v1` covering authentication, scans (upload, status, report,
 verification, per-file Merkle proof), baselines (enrol, approve, reject, revoke, verify,
-proof), the audit chain (blocks, verification, signed head, public keys, admin-only
-tamper/restore demonstration) and the dashboard. Every state change is authorised and
+proof), the audit chain (blocks, verification, signed head, public keys)
+and the dashboard. No route alters an existing audit entry. Every state change is authorised and
 audited. Table: [ARCHITECTURE.md §7](ARCHITECTURE.md#7-api-design).
 
 ## 18. Frontend
 
-A dependency-free single-page dashboard. The result page leads with a plain-language
-verdict and answers two questions — "Is this the same app as the trusted version?" and
-"Does it have security concerns?" — before tabs for file changes (with per-file proof
-checks), findings (each with explanation, evidence and recommendation), certificate
-comparison, cryptographic verification and raw reports. The Audit Ledger page
-draws the linked blocks, highlights a tampered block and the broken link, and lets an
-administrator run and undo the tamper demonstration. All data is rendered as text (no HTML
-injection) under a strict Content Security Policy; status is never conveyed by colour
-alone; the layout works at phone width.
+A React single-page app. The result page leads with a plain-language verdict and answers
+two questions separately: "Is it the trusted version?" and "Is it dangerous?". Below them it
+draws the app's file Merkle tree with a line from every changed file to the root, checks any
+changed file's Merkle proof against the trusted root, and lists each finding with its
+explanation, evidence and recommendation, then the fingerprints, certificate and signed
+record. Every fingerprint is also drawn as a barcode derived from its own bytes, so two
+values can be compared by eye. Administrators add, approve, reject and revoke trusted
+versions; the audit log page verifies all entries and marks an altered one. All data is
+rendered as text (no HTML injection) under a strict Content Security Policy; status is never
+conveyed by colour alone; the layout works at phone width.
 
 ## 19. Experimental methodology
 
@@ -279,7 +280,7 @@ approver, and the limits of static analysis — are listed in
 
 * The audit ledger is single-node; it is tamper-*evident*, not tamper-proof
   against someone who holds the signing key.
-* The signing key is a file in the prototype (HSM/KMS recommended for deployment).
+* The signing key is a file or a secret variable in the prototype (HSM/KMS recommended for deployment).
 * Static analysis cannot determine intent or see code downloaded at runtime; the risk
   model is heuristic and its weights were set by the authors.
 * The evaluation dataset is small and constructed; it validates mechanisms, not

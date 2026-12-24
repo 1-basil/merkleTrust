@@ -1,0 +1,4 @@
+# Tests, evaluation and demo scripts
+-r requirements.txt
+pytest>=8.0
+httpx>=0.27

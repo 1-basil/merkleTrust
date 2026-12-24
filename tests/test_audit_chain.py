@@ -16,6 +16,7 @@ from core.merkle import verify_proof
 from core.orchestrator import run_job
 from core.repository import report_hash, verify_job_report
 from db.models import AuditBlock
+from scripts.audit_attack import tamper_block
 
 pytestmark = [pytest.mark.integration, pytest.mark.security]
 
@@ -56,17 +57,17 @@ def test_unknown_event_rejected(db):
 
 def test_edit_payload_detected_at_that_block(db):
     _chain(db)
-    audit.simulate_tamper(db, 2, "edit_payload")
+    tamper_block(db, 2, "edit_payload")
     r = _verify(db)
     assert not r["valid"] and r["first_invalid_index"] == 2
     bad = r["blocks"][2]
     assert bad["checks"]["payload"] is False
-    assert "changed after the block was written" in r["summary"]
+    assert "changed after the entry was written" in r["summary"]
 
 
 def test_rewritten_block_breaks_signature_and_next_link(db):
     _chain(db)
-    audit.simulate_tamper(db, 2, "rewrite_block")
+    tamper_block(db, 2, "rewrite_block")
     r = _verify(db)
     assert r["first_invalid_index"] == 2
     assert r["blocks"][2]["checks"]["payload"] is True       # attacker made it self-consistent...
@@ -77,10 +78,10 @@ def test_rewritten_block_breaks_signature_and_next_link(db):
 
 def test_restore_makes_chain_valid_again(db):
     _chain(db)
-    audit.simulate_tamper(db, 1, "rewrite_block")
-    audit.simulate_tamper(db, 3, "edit_payload")
+    undo = [tamper_block(db, 1, "rewrite_block"), tamper_block(db, 3, "edit_payload")]
     assert not _verify(db)["valid"]
-    assert audit.restore_tampered(db) == [1, 3]
+    for restore in undo:
+        restore(db)
     db.commit()
     assert _verify(db)["valid"]
 
@@ -135,7 +136,7 @@ def test_inclusion_proof(db):
     _chain(db, 5)
     p = audit.block_inclusion_proof(db, 3)
     assert verify_proof(p["block_hash"], p["proof"], p["merkle_root"])
-    audit.simulate_tamper(db, 3, "rewrite_block")
+    tamper_block(db, 3, "rewrite_block")
     assert not verify_proof(db.get(AuditBlock, 3).block_hash, p["proof"], p["merkle_root"])
 
 
@@ -174,7 +175,7 @@ def test_modified_report_detected(db, sealed_job):
 
 
 def test_broken_chain_invalidates_report_verification(db, sealed_job):
-    audit.simulate_tamper(db, 0, "rewrite_block")
+    tamper_block(db, 0, "rewrite_block")
     r = verify_job_report(db, "job-seal", sealed_job)
     assert r["checks"]["report_hash_matches"] is True
     assert r["checks"]["chain_valid"] is False and not r["valid"]

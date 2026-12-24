@@ -203,7 +203,7 @@ CHANGES_DETECTED > NO_BASELINE > REVIEW > CLEAN.
 | Hash | SHA-256 everywhere | — |
 | Signatures | ECDSA P-256 / SHA-256 over canonical JSON; envelope `{alg: "ECDSA-P256-SHA256", key_id, signature}`; DER Base64; low-S enforced (high-S rejected) | `core/crypto.py` |
 | Key id | `"mt-" + SHA-256(SubjectPublicKeyInfo)[:16 hex]` — bound to the key itself | `core/crypto.py::key_id_for` |
-| Key management | PEM path from config (optionally encrypted); dev key auto-created outside the repo, atomically; production requires an explicit key; retired public keys accepted for verification | `core/crypto.py`, `scripts/generate_signing_key.py` |
+| Key management | PEM from a path or a secret variable (optionally encrypted); dev key auto-created outside the repo, atomically; production requires an explicit key; retired public keys accepted for verification | `core/crypto.py`, `scripts/generate_signing_key.py` |
 | Merkle tree | RFC 6962: leaf `H(0x00‖data)`, node `H(0x01‖L‖R)`, lone node promoted (no duplication), empty root `H("")` | `core/merkle.py` |
 | File leaf | `"merkletrust.file.v1" ‖ 0x00 ‖ utf8(path) ‖ 0x00 ‖ sha256(content)`, sorted by path | `core/file_manifest.py` |
 | Audit block | header `{chain, index, timestamp, event_type, actor, subject, payload_hash, previous_hash}`; `block_hash = SHA-256(canonical(header))`; header ECDSA-signed | `core/audit.py` |
@@ -228,12 +228,12 @@ decentralisation** — the UI and API say so.
 
 Events: GENESIS, APK_UPLOADED, ANALYSIS_COMPLETED, INTEGRITY_ALERT,
 BASELINE_ENROLLED/APPROVED/REJECTED/REVOKED, REPORT_VERIFIED, CHAIN_VERIFIED,
-USER_LOGIN, LOGIN_FAILED, AUDIT_TAMPER_DEMO, AUDIT_RESTORED.
+USER_LOGIN, LOGIN_FAILED. No API route changes an existing entry.
 
 ## 6. Database design
 
 SQLite (WAL, `synchronous=FULL`, foreign keys on), SQLAlchemy 2, Alembic migrations
-(`migrations/versions/0001_initial_schema.py`). A database created before migrations
+(`migrations/versions/`). A database created before migrations
 is refused at startup with instructions.
 
 ```mermaid
@@ -313,18 +313,13 @@ erDiagram
         string block_hash UK
         text signature_json
     }
-    audit_tamper_backups {
-        int block_index PK
-        text original_json
-    }
 ```
 
 Constraints worth noting: `uq_baseline_package_version`, status check constraints on
 baselines, jobs and users, `UNIQUE(previous_hash)` and `UNIQUE(block_hash)` on audit
 blocks, `ON DELETE CASCADE` from jobs and users to their children. Full reports are
 stored as files (`data/jobs/<id>/merged.json`); their integrity is protected by the
-sealed hash, not by the file system. `audit_tamper_backups` exists only for the
-tamper demonstration.
+sealed hash, not by the file system.
 
 ## 7. API design
 
@@ -361,8 +356,6 @@ without echoing input). Interactive docs at `/api/docs` outside production.
 | POST | `/api/v1/audit/verify` | user | Verify the chain (optionally against a saved head; recorded if valid) |
 | GET | `/api/v1/audit/head` | user | Signed statement of the current head |
 | GET | `/api/v1/audit/keys` | user | Public verification keys |
-| POST | `/api/v1/audit/demo/tamper` | admin, demo only | Alter a stored block (demonstration) |
-| POST | `/api/v1/audit/demo/restore` | admin, demo only | Undo the demonstration |
 | GET | `/api/v1/dashboard/summary` | user | Dashboard figures and recent events |
 | GET | `/api/v1/health` | public | Liveness |
 
@@ -379,16 +372,21 @@ jobs marked failed at startup.
 
 ## 8. Frontend
 
-A single React SPA (Vite + Tailwind) at `frontend/`, served by FastAPI from its
-production build (`frontend/dist`, built with `npm run build`; not served until that
-build exists). `src/App.jsx` defines the routes — `/login`, `/scan`, `/results/:jobId`,
-`/history`, `/chain`, `/baselines` — behind a `RequireAuth` guard. `src/lib/api.js`
-keeps the session token in `sessionStorage` (this tab only) and talks to `/api/v1`.
-Data from APKs is rendered through JSX, which escapes by default; nothing uses
-`dangerouslySetInnerHTML`. Baseline enrollment and approval are **not** in the UI —
-the Baselines page is read-only by design; use `scripts/baseline_cli.py` or
-`POST /api/v1/baselines`. `tests/e2e/ui_smoke.mjs` drives every route in headless
-Chrome at desktop and phone width.
+A single React SPA (Vite + Tailwind) at `frontend/`. FastAPI serves its production build
+(`frontend/dist`, built with `npm run build`) when that build exists; it can also be hosted
+on its own (section 11). `src/App.jsx` defines the routes: `/login`, `/scan`,
+`/results/:jobId`, `/history`, `/trusted` and `/audit`; everything except `/login` needs a
+session. `src/lib/api.js` keeps the session token in `sessionStorage` (this tab only) and
+talks to `/api/v1`. Data from APKs is rendered through JSX, which escapes by default;
+nothing uses `dangerouslySetInnerHTML`.
+
+The result page answers the two questions of section 4 separately, then draws the app's
+file Merkle tree with a line from every changed file to the root
+(`frontend/src/components/FileTree.jsx`); selecting a changed file fetches its Merkle proof.
+Above 24 files, runs of unchanged files share one row, so the drawing is then a summary of
+the tree and not its exact shape. Administrators add, approve, reject and revoke trusted
+versions on `/trusted`; `scripts/baseline_cli.py` does the same from a terminal.
+`tests/e2e/ui_smoke.mjs` drives every route in headless Chrome at desktop and phone width.
 
 An earlier version of this project had two frontends (a plain-JS dashboard and this
 React app, developed in parallel); they were consolidated into this one `frontend/`
@@ -399,7 +397,7 @@ directory.
 All settings are environment variables with the `MERKLETRUST_` prefix (or `.env`), see
 `core/config.py` and `.env.example`: environment, data directory, database URL,
 signing key path/password, trusted keys directory, CORS origins, upload size, session
-lifetime, job workers/queue size, demo endpoints, migrations, logging, rate limits, and
+lifetime, job workers/queue size, first administrator, migrations, logging, rate limits, and
 the dynamic-analysis switch, time budget, observation window, adb path/serial and Frida path.
 No secret has a default value.
 
@@ -410,9 +408,27 @@ api/            REST API (main.py, routers/, security, uploads, jobs, errors, ra
 core/           engines and cryptography
 db/             models, sessions, migration helper
 migrations/     Alembic environment and revisions
-frontend/       dashboard (HTML, CSS, ES modules)
+frontend/       web app (React, Vite, Tailwind)
 scripts/        builders, evaluation, benchmark, CLIs, cross-checks
 tests/          pytest suite (+ fixtures/apks, e2e/)
 evaluation/     dataset, results, methodology
 docs/           this document, threat model, report, testing, demo, viva
 ```
+
+## 11. Deployment
+
+| Part | Host | Configuration |
+|---|---|---|
+| API | Railway, from `Dockerfile` | `railway.json`; persistent volume mounted at `/data` |
+| Web app | Vercel, from `frontend/` | `frontend/vercel.json`; `VITE_API_BASE` = the API's origin, set at build time |
+
+The browser calls the API directly, so uploads do not pass through Vercel. The API
+therefore needs `MERKLETRUST_CORS_ORIGINS` to list the web app's origin, and the web app's
+content security policy (`connect-src` in `frontend/vercel.json`) names the API's origin.
+
+Variables on the API service: `MERKLETRUST_SIGNING_KEY_PEM` (required: production refuses to
+start without a key), `MERKLETRUST_CORS_ORIGINS`, and for the first start
+`MERKLETRUST_BOOTSTRAP_ADMIN_USERNAME` / `MERKLETRUST_BOOTSTRAP_ADMIN_PASSWORD`, which create
+one administrator while no account exists and are ignored afterwards. Run one replica: the
+database is a SQLite file, and the job queue, rate limits and append lock are in memory.
+There is no Android emulator on the server, so dynamic analysis is off there.

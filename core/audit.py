@@ -1,4 +1,4 @@
-"""core/audit.py — Tamper-evident audit trail: a signed, hash-linked ledger.
+"""core/audit.py — Tamper-evident audit log: signed entries, each linked to the one before.
 
 WHAT THIS IS: an append-only chain of blocks stored in the application
 database. Each block records one security event and is
@@ -14,11 +14,10 @@ changes its hash, and the next block's previous_hash no longer matches — the
 chain verification pinpoints the first broken block. Without the signing key an
 attacker cannot recompute valid signatures for a rewritten chain.
 
-WHAT THIS IS NOT: a real blockchain. There is a single node, no network, no
-consensus, no mining and no decentralisation. Someone with database access can
-still delete the newest blocks (truncation); keep a copy of the signed chain
-head (see `signed_head`) and pass it to `verify_chain(expected_head=...)` to
-detect that.
+WHAT IT CANNOT DO ALONE: someone with database access can still delete the
+newest blocks (truncation), because nothing later refers to them. Keep a copy of
+the signed chain head (see `signed_head`) outside the server and pass it to
+`verify_chain(expected_head=...)` to detect that.
 
 All appends happen in the caller's transaction, so an event is recorded if and
 only if the state change it describes is committed.
@@ -38,7 +37,7 @@ from sqlalchemy.orm import Session
 
 from core.crypto import KeyRing, Signer, get_keyring, get_signer, hash_payload, sha256_hex, canonical_json
 from core.merkle import build_tree, proof as merkle_proof, root as merkle_root
-from db.models import AuditBlock, AuditTamperBackup
+from db.models import AuditBlock
 
 log = logging.getLogger("merkletrust.audit")
 
@@ -59,8 +58,6 @@ EVENTS = {
     "CHAIN_VERIFIED": "Audit chain verification performed",
     "USER_LOGIN": "User signed in",
     "LOGIN_FAILED": "Failed sign-in attempt",
-    "AUDIT_TAMPER_DEMO": "Tamper demonstration applied",
-    "AUDIT_RESTORED": "Tamper demonstration reverted",
 }
 
 
@@ -189,13 +186,13 @@ def verify_block(b: AuditBlock, previous: AuditBlock | None, expected_index: int
 
     checks["index"] = b.block_index == expected_index
     if not checks["index"]:
-        reasons.append(f"Expected block #{expected_index} here but found #{b.block_index} (blocks missing or reordered).")
+        reasons.append(f"Expected entry #{expected_index} here but found #{b.block_index} (entries missing or reordered).")
 
     expected_prev = GENESIS_PREVIOUS if previous is None else previous.block_hash
     checks["link"] = b.previous_hash == expected_prev
     if not checks["link"]:
-        reasons.append("Its 'previous hash' does not match the hash of the block before it — "
-                       "the earlier block was changed or replaced.")
+        reasons.append("Its link does not match the fingerprint of the entry before it: "
+                       "the earlier entry was changed or replaced.")
 
     try:
         payload = json.loads(b.payload_json)
@@ -203,12 +200,12 @@ def verify_block(b: AuditBlock, previous: AuditBlock | None, expected_index: int
     except (ValueError, TypeError):
         checks["payload"] = False
     if not checks["payload"]:
-        reasons.append("Its recorded event data was changed after the block was written.")
+        reasons.append("Its recorded event data was changed after the entry was written.")
 
     header = block_header(b)
     checks["hash"] = compute_block_hash(header) == b.block_hash
     if not checks["hash"]:
-        reasons.append("Its block hash does not match its contents.")
+        reasons.append("Its fingerprint does not match its contents.")
 
     try:
         result = keyring.verify(header, json.loads(b.signature_json))
@@ -241,13 +238,13 @@ def verify_chain(blocks: list[AuditBlock], keyring: KeyRing | None = None,
 
     valid = first_bad is None and not truncated
     if valid:
-        summary = f"All {len(blocks)} blocks verified: every link, hash and signature is intact."
+        summary = f"All {len(blocks)} entries verified: every link, fingerprint and signature is intact."
     elif first_bad is not None:
         bad = next(r for r in results if r["index"] == first_bad)
-        summary = f"Integrity failure at block #{first_bad}: " + " ".join(bad["reasons"])
+        summary = f"Integrity failure at entry #{first_bad}: " + " ".join(bad["reasons"])
     else:
-        summary = ("The chain is shorter than, or different from, a previously recorded head: "
-                   "blocks were deleted or replaced.")
+        summary = ("The log is shorter than, or different from, a previously saved head: "
+                   "entries were deleted or replaced.")
     hashes = [b.block_hash for b in blocks]
     return {
         "valid": valid,
@@ -291,50 +288,3 @@ def events_for_subject(db: Session, subject: str, event_types: tuple[str, ...] |
     if event_types:
         stmt = stmt.where(AuditBlock.event_type.in_(event_types))
     return list(db.scalars(stmt))
-
-
-# ------------------------------------------------- demonstration only --
-
-TAMPER_MODES = ("edit_payload", "rewrite_block")
-
-
-def simulate_tamper(db: Session, index: int, mode: str = "edit_payload") -> AuditBlock:
-    """DEMO: modify a stored block the way an attacker with database access would.
-
-    edit_payload  — change the event data only (block hash left as recorded)
-    rewrite_block — change the data AND recompute payload/block hashes consistently;
-                    the signature and the next block's link still expose it.
-    The original row is saved so `restore_tampered` can undo the demonstration.
-    """
-    if mode not in TAMPER_MODES:
-        raise AuditError(f"mode must be one of {TAMPER_MODES}")
-    b = db.get(AuditBlock, index)
-    if b is None:
-        raise AuditError(f"block #{index} does not exist")
-    if db.get(AuditTamperBackup, index) is None:
-        db.add(AuditTamperBackup(block_index=index, original_json=json.dumps(block_to_dict(b))))
-    payload = json.loads(b.payload_json)
-    payload["tampered"] = "This value was inserted by the tamper demonstration"
-    b.payload_json = canonical_json(payload).decode("ascii")
-    if mode == "rewrite_block":
-        b.payload_hash = hash_payload(payload)
-        b.block_hash = compute_block_hash(block_header(b))
-    db.flush()
-    log.warning("DEMO: audit block %s tampered (%s)", index, mode)
-    return b
-
-
-def restore_tampered(db: Session) -> list[int]:
-    """DEMO: put back every block altered by simulate_tamper."""
-    restored = []
-    for backup in db.scalars(select(AuditTamperBackup)).all():
-        b = db.get(AuditBlock, backup.block_index)
-        original = json.loads(backup.original_json)
-        if b is not None:
-            b.payload_json = canonical_json(original["payload"]).decode("ascii")
-            b.payload_hash = original["payload_hash"]
-            b.block_hash = original["block_hash"]
-            restored.append(b.block_index)
-        db.delete(backup)
-    db.flush()
-    return sorted(restored)

@@ -96,7 +96,7 @@ def verify_job_report(db: Session, job_id: str, reports: dict[str, Any]) -> dict
         reasons.append("The stored report was changed after it was sealed (its hash no longer matches).")
     reasons += block_check["reasons"]
     if checks["block_valid"] and not checks["chain_valid"]:
-        reasons.append(f"The audit chain is broken elsewhere: {chain['summary']}")
+        reasons.append(f"The audit log is damaged elsewhere: {chain['summary']}")
     return {
         "valid": all(checks.values()),
         "checks": checks,
@@ -385,8 +385,11 @@ def merkle_proof_for_entry(ledger_path: str, entry_index: int) -> dict:
     }
 
 
-def certificate_reuse(ledger_path: str, certificate_sha256: str, exclude_job_id: str | None = None) -> list[dict]:
-    """Other analysed apps signed with the same certificate fingerprint as this one.
+def certificate_reuse(ledger_path: str, certificate_sha256: str, package_name: str | None) -> list[dict]:
+    """Apps with a *different* package name signed with the same certificate as this one.
+
+    Earlier scans of the same package are not reuse: every genuine update of an app
+    carries the certificate of the version before it.
 
     A shared signing certificate across differently-named packages is a real signal: debug
     keystores are commonly reused across unrelated apps on the same developer machine, and
@@ -394,10 +397,10 @@ def certificate_reuse(ledger_path: str, certificate_sha256: str, exclude_job_id:
     """
     seen: dict[str, dict] = {}
     for e in read_chain(ledger_path):
-        if e.get("certificate_sha256") != certificate_sha256 or e["job_id"] == exclude_job_id:
+        other = e.get("package_name")
+        if e.get("certificate_sha256") != certificate_sha256 or not other or other == package_name:
             continue
-        key = e.get("package_name") or e["job_id"]
-        seen.setdefault(key, {"package_name": e.get("package_name"), "job_id": e["job_id"],
+        seen.setdefault(other, {"package_name": other, "job_id": e["job_id"],
                               "entry_index": e["entry_index"], "timestamp": e["timestamp"]})
     return sorted(seen.values(), key=lambda s: s["entry_index"])
 
@@ -465,17 +468,16 @@ def run(job_id: str, ctx: JobContext) -> dict:
         "findings": [{
             "id": "REPO_SEALED", "severity": "info",
             "title": "Result recorded in the audit log",
-            "evidence": f"Block #{sealed['block_index']}, signed with {sealed['key_id']}; "
+            "evidence": f"Entry #{sealed['block_index']}, signed with {sealed['key_id']}; "
                         f"ledger entry #{ledger_entry['entry_index']}, Merkle root "
                         f"{ledger_entry['repo_merkle_root'][:16]}…",
         }],
         **sealed,
         "ledger": ledger_entry,
         "sealed_file": SEALED_FILE,
-        "chain_notice": "Every analysed file is sealed into a signed, hash-linked ledger entry and committed "
-                        "into a Merkle tree spanning every file this instance has ever analysed. Altering any "
-                        "stored record breaks the hash chain and the Merkle root — tampering is always "
-                        "mathematically detectable.",
+        "chain_notice": "This report is sealed by a signed, hash-linked audit entry and committed into a Merkle "
+                        "tree over every report this instance has sealed. Editing it afterwards is detected when "
+                        "the report or the log is verified.",
     }
     return emit(ctx, "repo_entry.json", report)
 

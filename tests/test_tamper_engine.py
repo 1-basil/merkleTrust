@@ -134,3 +134,18 @@ def test_missing_inputs_degrade_gracefully(tmp_path):
     r = tamper.run("job", ctx)
     assert r["status"] == "partial"
     assert r["integrity"]["status"] == "UNKNOWN"
+
+
+def test_certificate_reuse_means_a_different_app(fixture_apk, tmp_path):
+    """Re-scanning an app, or scanning its update, is not reuse; another package with the same signer is."""
+    from core.orchestrator import run_job
+
+    def flagged(name):
+        reports = run_job(fixture_apk(name), root=str(tmp_path / "jobs"))
+        return [f["evidence"] for f in reports["tamper"]["findings"] if f["id"] == "CERT_SIGNER_REUSED"]
+
+    assert flagged("signed_v1v2_ec.apk") == []
+    assert flagged("signed_v1v2_ec.apk") == []
+    assert flagged("update_v1v2_ec.apk") == []
+    other = flagged("suspicious_v2_ec.apk")
+    assert len(other) == 1 and "com.merkletrust.demo" in other[0]

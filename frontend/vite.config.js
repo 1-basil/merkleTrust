@@ -7,10 +7,11 @@ import tailwindcss from '@tailwindcss/vite';
 // VITE_API_TARGET (e.g. VITE_API_TARGET=http://192.168.1.10:8000 npm run dev).
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
-  const target = env.VITE_API_TARGET || 'http://localhost:8000';
+  const proxy = { '/api': { target: env.VITE_API_TARGET || 'http://localhost:8000', changeOrigin: true } };
   return {
     plugins: [react(), tailwindcss()],
-    server: { port: 5173, proxy: { '/api': { target, changeOrigin: true } } },
-    preview: { port: 4173, proxy: { '/api': { target, changeOrigin: true } } },
+    build: { assetsInlineLimit: 0 }, // the content security policy allows no data: fonts
+    server: { port: 5173, proxy },
+    preview: { port: 4173, proxy },
   };
 });

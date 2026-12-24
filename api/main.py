@@ -29,15 +29,18 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import func, select
 
 from api.errors import ApiError, install_error_handlers
 from api.jobs import JobRunner
 from api.routers import audit as audit_router
 from api.routers import auth, baselines, dashboard, scans
+from api.security import create_user
 from core.config import Settings, get_settings
 from core.crypto import get_keyring, get_signer
 from core.logging_setup import configure_logging, request_id_var
-from db.database import init_db
+from db.database import init_db, session_scope
+from db.models import User
 
 log = logging.getLogger("merkletrust.api")
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -45,8 +48,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 # Not served until `npm run build` has been run at least once in frontend/.
 FRONTEND_DIR = REPO_ROOT / "frontend" / "dist"
 
-CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-       "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; "
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+       "font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
 
@@ -83,6 +86,21 @@ class BodySizeLimit:
         return await self.app(scope, limited_receive, send)
 
 
+def _bootstrap_admin(settings: Settings) -> None:
+    """Create the configured administrator on a server that has no accounts yet.
+
+    Does nothing once any account exists, so changing the variables later can neither
+    reset a password nor add a second administrator.
+    """
+    if not (settings.bootstrap_admin_username and settings.bootstrap_admin_password):
+        return
+    with session_scope() as db:
+        if db.scalar(select(func.count()).select_from(User)):
+            return
+        create_user(db, settings.bootstrap_admin_username, settings.bootstrap_admin_password.get_secret_value(), "admin")
+    log.info("created the first administrator from the bootstrap settings")
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     runner = JobRunner(settings)
@@ -93,9 +111,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         get_signer(), get_keyring()  # fail fast on a missing/invalid signing key
         if settings.auto_migrate:
             init_db()
+        _bootstrap_admin(settings)
         runner.recover_interrupted()
         runner.start()
-        log.info("MerkleTrust API started (env=%s, demo=%s)", settings.env, settings.demo_enabled)
+        log.info("MerkleTrust API started (env=%s)", settings.env)
         yield
         runner.shutdown()
 

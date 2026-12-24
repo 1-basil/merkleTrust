@@ -15,20 +15,21 @@ hash-linked audit chain.
 | **Trusted baselines** | Explicit enrol → approve workflow, ECDSA P-256-signed, versioned, re-verified before every use |
 | **Risk** | Explained findings (title, explanation, evidence, recommendation, points), kept separate from integrity; no double counting |
 | **Runtime behaviour** | Emulator stage: installs and runs the app, triggers its boot/broadcast receivers, and records child processes (e.g. `su`), connections named from a packet capture, files written, SMS sent and icon hiding; on by default when an emulator is reachable |
-| **Audit** | A signed, hash-linked ledger: every security event is a block containing the cryptographic fingerprint of the block before it, and every sealed report is also committed into a Merkle tree spanning everything this instance has ever analysed |
-| **Platform** | FastAPI REST API with roles, secure uploads and job queue; SQLite + Alembic; plain-language web dashboard |
+| **Audit** | A signed log: every security event carries the fingerprint of the entry before it, and every sealed report is also committed into a Merkle tree over everything this instance has analysed |
+| **Platform** | FastAPI REST API with roles, secure uploads and job queue; SQLite + Alembic; React web app that draws the Merkle tree and the path of every change |
 
 ## Quick start
 
 ```bash
-pip install -r requirements.txt                     # Python 3.12+
-python -m pytest                                    # 448 tests
+pip install -r requirements-dev.txt                 # Python 3.12+
+(cd frontend && npm ci && npm run build)            # web app, Node 20.19+
+python -m pytest
 python -m scripts.manage_users create admin --role admin
 uvicorn api.main:app --port 8000                    # open http://127.0.0.1:8000
 ```
 
-Upload `evaluation/dataset/baseline_demo.apk` as a trusted version (admin → *Trusted
-versions*), approve it, then scan `evaluation/dataset/demo_repackaged.apk`. The full
+Add `evaluation/dataset/baseline_demo.apk` under *Trusted versions* and approve it, then
+check `evaluation/dataset/demo_repackaged.apk`. The full
 walk-through is in [docs/DEMO.md](docs/DEMO.md).
 
 To also watch the app run, create and boot the analysis emulator first
@@ -39,7 +40,8 @@ to turn it off); see [docs/ARCHITECTURE.md §2.1](docs/ARCHITECTURE.md#21-dynami
 Configuration is by environment variables (`MERKLETRUST_*`, see
 [.env.example](.env.example)). For anything beyond a demo, create a signing key outside
 the repository with `python -m scripts.generate_signing_key --out <path> --encrypt` and
-set `MERKLETRUST_SIGNING_KEY_PATH`.
+set `MERKLETRUST_SIGNING_KEY_PATH`. Hosting the API on Railway and the web app on Vercel is
+described in [docs/ARCHITECTURE.md §11](docs/ARCHITECTURE.md#11-deployment).
 
 ## Results at a glance
 
@@ -70,8 +72,8 @@ On 35 real APKs built with the Android toolchain ([evaluation/](evaluation/READM
 
 ## What this prototype is not
 
-* Not a distributed blockchain — the audit ledger is a single-node, hash-linked chain
-  with signatures.
+* Not proof against someone who holds the signing key: the audit log lives on one server
+  and shows tampering, it does not prevent it.
 * Not a malware detector with measured real-world accuracy — the risk score is an
   explained heuristic indicator.
 * Not production-hardened key management — keys are files; use an HSM/KMS in deployment.

@@ -128,7 +128,7 @@ def test_logins_are_audited(client, users):
 
 PROTECTED = [("get", "/api/v1/scans"), ("post", "/api/v1/scans"), ("get", "/api/v1/baselines"),
              ("post", "/api/v1/baselines"), ("get", "/api/v1/audit/blocks"), ("post", "/api/v1/audit/verify"),
-             ("get", "/api/v1/dashboard/summary"), ("post", "/api/v1/audit/demo/tamper")]
+             ("get", "/api/v1/dashboard/summary"), ("post", "/api/v1/audit/verify")]
 
 
 @pytest.mark.parametrize("method,path", PROTECTED)
@@ -140,8 +140,6 @@ def test_endpoints_require_authentication(client, method, path):
     ("post", "/api/v1/baselines/1/approve", {}),
     ("post", "/api/v1/baselines/1/revoke", {"reason": "because"}),
     ("post", "/api/v1/baselines/1/reject", {"reason": "because"}),
-    ("post", "/api/v1/audit/demo/tamper", {"block_index": 1}),
-    ("post", "/api/v1/audit/demo/restore", None),
 ])
 def test_analyst_cannot_perform_admin_actions(client, users, method, path, body):
     r = getattr(client, method)(path, headers=auth(client, "bob"), json=body)
@@ -291,21 +289,25 @@ def test_tampered_report_fails_verification(client, users, fixture_apk):
 
 # --------------------------------------------------------- audit chain --
 
-def test_audit_demo_tamper_and_restore(client, users, fixture_apk):
+def test_tampered_audit_entry_is_reported_and_not_extended(client, users, fixture_apk):
+    from db.database import session_scope
+    from scripts.audit_attack import tamper_block
     admin = auth(client, "alice")
     upload(client, admin, fixture_apk("signed_v1v2_ec.apk"))
-    chain = client.post("/api/v1/audit/verify", headers=admin).json()
-    assert chain["valid"] is True
-    target = 2
-    t = client.post("/api/v1/audit/demo/tamper", headers=admin, json={"block_index": target, "mode": "rewrite_block"})
-    assert t.status_code == 200
-    assert t.json()["valid"] is False and t.json()["first_invalid_index"] == target
-    assert client.post("/api/v1/audit/demo/tamper", headers=admin, json={"block_index": 1}).status_code == 409
-    blocks = client.get("/api/v1/audit/blocks", headers=admin).json()
-    assert blocks["chain"]["valid"] is False
-    r = client.post("/api/v1/audit/demo/restore", headers=admin).json()
-    assert r["restored_blocks"] == [target] and r["valid"] is True
     assert client.post("/api/v1/audit/verify", headers=admin).json()["valid"] is True
+    with session_scope() as db:
+        tamper_block(db, 2, "rewrite_block")
+    broken = client.post("/api/v1/audit/verify", headers=admin).json()
+    assert broken["valid"] is False and broken["first_invalid_index"] == 2
+    listing = client.get("/api/v1/audit/blocks", headers=admin).json()
+    assert listing["chain"]["valid"] is False and listing["chain"]["length"] == broken["length"]
+
+
+def test_the_api_cannot_alter_the_audit_log(client, users):
+    """The log is append-only over HTTP: no route edits, removes or "simulates" an entry."""
+    from api.routers import audit as audit_router
+    writes = {(m, r.path) for r in audit_router.router.routes for m in r.methods if m != "GET"}
+    assert writes == {("POST", "/audit/verify")}
 
 
 def test_audit_head_keys_and_proofs(client, users):
@@ -320,10 +322,15 @@ def test_audit_head_keys_and_proofs(client, users):
     assert client.get("/api/v1/audit/blocks/9999", headers=h).status_code == 404
 
 
-def test_demo_disabled_in_production(make_client, users):
-    c = make_client(env="production", enable_demo=None, signing_key_path=None)
-    r = c.post("/api/v1/audit/demo/tamper", headers=auth(c, "alice"), json={"block_index": 1})
-    assert r.status_code == 403
+def test_bootstrap_admin_is_created_once(make_client):
+    from pydantic import SecretStr
+    c = make_client(bootstrap_admin_username="owner", bootstrap_admin_password=SecretStr("first-password-1"))
+    login = {"username": "owner", "password": "first-password-1"}
+    r = c.post("/api/v1/auth/login", json=login)
+    assert r.status_code == 200 and r.json()["user"]["role"] == "admin"
+    again = make_client(bootstrap_admin_username="second", bootstrap_admin_password=SecretStr("second-password-1"))
+    assert again.post("/api/v1/auth/login", json={"username": "second", "password": "second-password-1"}).status_code == 401
+    assert again.post("/api/v1/auth/login", json=login).status_code == 200
 
 
 # ------------------------------------------- errors, headers, CORS --
@@ -393,6 +400,35 @@ def test_migrations_match_models(tmp_path):
     with engine.connect() as conn:
         diff = compare_metadata(MigrationContext.configure(conn, opts={"compare_type": True}), Base.metadata)
     assert diff == []
+
+
+def test_migration_undoes_a_leftover_tamper_simulation(tmp_path):
+    """0002 drops the simulation's backup table; an entry it had altered must be put back first."""
+    from alembic import command
+    from sqlalchemy import create_engine, inspect, text
+    from sqlalchemy.orm import Session
+
+    from core import audit
+    from core.crypto import get_keyring
+    from db.migrations import alembic_config, upgrade_database
+    from scripts.audit_attack import tamper_block
+    engine = create_engine(f"sqlite:///{(tmp_path / 'old.db').as_posix()}")
+    cfg = alembic_config()
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "0001")
+    with Session(engine) as db:
+        for n in range(3):
+            audit.append_event(db, "APK_UPLOADED", "user", {"n": n})
+        original = json.dumps(audit.block_to_dict(audit.all_blocks(db)[2]))
+        tamper_block(db, 2, "rewrite_block")
+        db.execute(text("INSERT INTO audit_tamper_backups VALUES (2, :o, '2026-01-01')"), {"o": original})
+        db.commit()
+        assert not audit.verify_chain(audit.all_blocks(db), get_keyring())["valid"]
+    upgrade_database(engine)
+    with Session(engine) as db:
+        assert audit.verify_chain(audit.all_blocks(db), get_keyring())["valid"]
+    assert "audit_tamper_backups" not in inspect(engine).get_table_names()
 
 
 def test_interrupted_jobs_marked_failed_on_startup(db, make_client):

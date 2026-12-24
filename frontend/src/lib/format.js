@@ -1,17 +1,9 @@
-// Presentation helpers: file types, trust score, verdict wording, severities, formatting.
-import { FileArchive, FileAudio, FileImage, FileQuestion, FileText, FileVideo, Globe, Smartphone } from 'lucide-react';
+// Presentation helpers: file types, verdict wording, risk levels, formatting.
 
 // ------------------------------------------------------------ file types --
 
 export const FILE_TYPES = {
-  apk: { label: 'Android App', icon: Smartphone, tint: 'text-emerald-300 bg-emerald-500/10 ring-emerald-500/30' },
-  image: { label: 'Image', icon: FileImage, tint: 'text-sky-300 bg-sky-500/10 ring-sky-500/30' },
-  video: { label: 'Video', icon: FileVideo, tint: 'text-violet-300 bg-violet-500/10 ring-violet-500/30' },
-  audio: { label: 'Audio', icon: FileAudio, tint: 'text-pink-300 bg-pink-500/10 ring-pink-500/30' },
-  web: { label: 'Web Page', icon: Globe, tint: 'text-amber-300 bg-amber-500/10 ring-amber-500/30' },
-  doc: { label: 'Document', icon: FileText, tint: 'text-orange-300 bg-orange-500/10 ring-orange-500/30' },
-  archive: { label: 'Archive', icon: FileArchive, tint: 'text-zinc-300 bg-zinc-500/10 ring-zinc-500/30' },
-  unknown: { label: 'Unknown', icon: FileQuestion, tint: 'text-zinc-400 bg-zinc-500/10 ring-zinc-500/30' },
+  apk: 'Android app', image: 'Image', video: 'Video', audio: 'Audio', web: 'Web page', doc: 'PDF', unknown: 'Unknown',
 };
 
 // Extensions the backend accepts for scans (mirrors api/uploads.py).
@@ -71,73 +63,43 @@ export async function detectFile(file) {
   };
 }
 
-// --------------------------------------------------------- trust & verdict --
-
-// The backend reports a 0–100 *risk* score (higher = more concerns).
-// The trust score shown here is its complement: 100 − risk.
-export function trustScore(riskScore) {
-  return typeof riskScore === 'number' ? Math.max(0, Math.min(100, 100 - riskScore)) : null;
-}
-
-const VERDICT_TONE = {
-  CLEAN: 'good', REVIEW: 'warn', NO_BASELINE: 'warn',
-  HIGH_RISK: 'bad', CHANGES_DETECTED: 'bad', ANALYSIS_FAILED: 'bad',
-};
-
-export function scoreTone(trust) {
-  if (trust === null || trust === undefined) return 'neutral';
-  if (trust >= 80) return 'good';
-  if (trust >= 50) return 'warn';
-  return 'bad';
-}
-
-const RANK = { neutral: 0, good: 1, warn: 2, bad: 3 };
-
-// The colour is the worse of what the score and the verdict say, so a "tampered"
-// verdict is never shown in green just because few risk points were counted.
-export function overallTone(trust, verdict) {
-  const a = scoreTone(trust);
-  const b = VERDICT_TONE[verdict] || 'neutral';
-  return RANK[a] >= RANK[b] ? a : b;
-}
-
-export function trustLabel(trust) {
-  if (trust === null || trust === undefined) return 'Not scored';
-  if (trust >= 80) return 'High Trust';
-  if (trust >= 50) return 'Moderate Trust';
-  return 'Low Trust';
-}
-
-export function verdictLabel(verdict, integrityStatus) {
-  switch (verdict) {
-    case 'CLEAN': return integrityStatus === 'CLEAN' ? 'Verified Original' : 'No Issues Found';
-    case 'CHANGES_DETECTED': return 'Tampering Detected';
-    case 'HIGH_RISK': return 'Security Risks Found';
-    case 'REVIEW': return 'Review Recommended';
-    case 'NO_BASELINE': return 'Not Verified';
-    case 'ANALYSIS_FAILED': return 'Could Not Analyse';
-    default: return verdict || 'Pending';
-  }
-}
+// --------------------------------------------------------------- verdicts --
 
 export const TONES = {
-  good: { text: 'text-emerald-300', ring: 'ring-emerald-500/30', bg: 'bg-emerald-500/10', stroke: '#34d399', glow: 'shadow-emerald-500/10' },
-  warn: { text: 'text-amber-300', ring: 'ring-amber-500/30', bg: 'bg-amber-500/10', stroke: '#fbbf24', glow: 'shadow-amber-500/10' },
-  bad: { text: 'text-red-300', ring: 'ring-red-500/30', bg: 'bg-red-500/10', stroke: '#f87171', glow: 'shadow-red-500/10' },
-  neutral: { text: 'text-zinc-300', ring: 'ring-zinc-500/30', bg: 'bg-zinc-500/10', stroke: '#71717a', glow: 'shadow-black/0' },
+  good: { text: 'text-good', wash: 'bg-good-wash', solid: 'bg-good' },
+  warn: { text: 'text-warn', wash: 'bg-warn-wash', solid: 'bg-warn' },
+  bad: { text: 'text-bad', wash: 'bg-bad-wash', solid: 'bg-bad' },
+  neutral: { text: 'text-ink-2', wash: 'bg-sunk', solid: 'bg-ink-3' },
 };
 
-// --------------------------------------------------------------- severity --
+const VERDICTS = {
+  CLEAN: ['good', 'No issues found'],
+  CHANGES_DETECTED: ['warn', 'Changed'],
+  HIGH_RISK: ['bad', 'High risk'],
+  REVIEW: ['warn', 'Needs review'],
+  NO_BASELINE: ['warn', 'Not verified'],
+  ANALYSIS_FAILED: ['bad', 'Not analysed'],
+};
+
+// [tone, label] for a scan's overall verdict.
+export function verdict(code, integrityStatus) {
+  if (code === 'CLEAN' && integrityStatus === 'CLEAN') return ['good', 'Matches original'];
+  return VERDICTS[code] || ['neutral', 'No result'];
+}
+
+// The backend's risk levels (core/scoring.py): low < 20, medium < 45, high < 70, critical.
+export const RISK_BANDS = [['Low', 0, 20], ['Medium', 20, 45], ['High', 45, 70], ['Critical', 70, 100]];
+
+export function riskTone(level) {
+  return { LOW: 'good', MEDIUM: 'warn', HIGH: 'bad', CRITICAL: 'bad' }[level] || 'neutral';
+}
+
+export function riskLabel(level) {
+  return level && level !== 'UNKNOWN' ? level[0] + level.slice(1).toLowerCase() : 'Not scored';
+}
 
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
-
-export const SEVERITY_STYLE = {
-  critical: 'text-red-200 bg-red-500/15 ring-red-500/40',
-  high: 'text-orange-200 bg-orange-500/15 ring-orange-500/40',
-  medium: 'text-amber-200 bg-amber-500/15 ring-amber-500/40',
-  low: 'text-sky-200 bg-sky-500/15 ring-sky-500/40',
-  info: 'text-zinc-300 bg-zinc-500/15 ring-zinc-500/40',
-};
+export const SEVERITY_TONE = { critical: 'bad', high: 'bad', medium: 'warn', low: 'neutral', info: 'neutral' };
 
 // ------------------------------------------------------------- formatting --
 
@@ -159,4 +121,17 @@ export function dateTime(iso) {
 export function shortHash(h, n = 10) {
   if (!h) return '—';
   return h.length > n * 2 ? `${h.slice(0, n)}…${h.slice(-6)}` : h;
+}
+
+export function plural(n, one, many = `${one}s`) {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+export function saveJson(name, data) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

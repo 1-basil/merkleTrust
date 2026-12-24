@@ -4,10 +4,9 @@
 //
 // Uses the Chrome DevTools Protocol directly (Node 22+ built-in WebSocket; no npm
 // packages). Signs in as admin/admin-password-123 (create it with scripts/manage_users),
-// visits every real route (BrowserRouter, no hash) at desktop and phone width, exercises
-// the security-findings filter, the "Verify now" report check and the chain's "Verify
-// Whole Chain" check, and fails on any console error, uncaught exception, CSP violation
-// or horizontal overflow.
+// visits every route at desktop and phone width, opens a file's Merkle proof, filters the
+// findings, verifies a report, a trusted version and the audit log, and fails on any
+// console error, uncaught exception, CSP violation or horizontal overflow.
 // Scan ids come from: python -m scripts.seed_demo <base-url>
 // Set CHROME to the browser path if it is not in the default Windows location.
 import { spawn } from 'node:child_process';
@@ -102,28 +101,32 @@ for (const [vp, metrics] of [['desktop', { width: 1366, height: 900, deviceScale
   await waitFor('[role="alert"]');
   await setValue('input[type="password"]', 'admin-password-123');
   await clickText('button', 'Sign in');
-  await waitFor('nav');                               // Navbar only renders once a user is signed in
+  await waitFor('header');                            // the top bar only renders once a user is signed in
 
   await go(`${vp}-scan`, '/scan', 'input[type="file"]');
-  await go(`${vp}-history`, '/history', 'table, [role="alert"]');
+  await go(`${vp}-history`, '/history', 'table');
   for (const key of ['clean', 'resigned', 'patched', 'suspicious', 'update']) {
-    await go(`${vp}-result-${key}`, `/results/${IDS[key]}`, "h1, [role='alert']");
+    await go(`${vp}-result-${key}`, `/results/${IDS[key]}`, 'h2');
   }
+  await go(`${vp}-trusted`, '/trusted', 'button[aria-pressed]');
+  await go(`${vp}-audit`, '/audit', 'ol > li');
   if (vp === 'desktop') {
-    await go('desktop-result-patched-verify', `/results/${IDS.patched}`, 'h1', async () => {
-      await clickText('button', 'Verify now');
-      await waitFor("[...document.querySelectorAll('*')].some(e => e.children.length === 0 && /verified|valid|match/i.test(e.textContent || ''))", 8000, true);
-    });
-    await go('desktop-result-patched-filters', `/results/${IDS.patched}`, 'button[aria-pressed]', async () => {
+    const says = (text) => waitFor(`[...document.querySelectorAll('[role="status"]')].some((e) => e.textContent.startsWith(${JSON.stringify(text)}))`, 8000, true);
+    await go('desktop-result-verified', `/results/${IDS.patched}`, 'button[aria-pressed="true"]', async () => {
+      await waitFor(`document.body.innerText.includes('its fingerprint does not lead to the trusted root')`, 8000, true);
       await clickText('button[aria-pressed]', 'All');
+      await clickText('button[aria-expanded]', 'digital signature is broken');
+      await clickText('button', 'Verify report');
+      await says('Verified.');
     });
-  }
-  await go(`${vp}-baselines`, '/baselines', 'button[aria-pressed], [role="alert"]');
-  await go(`${vp}-chain`, '/chain', 'button');
-  if (vp === 'desktop') {
-    await go('desktop-chain-verified', '/chain', 'button', async () => {
-      await clickText('button', 'Verify Whole Chain');
-      await sleep(1500); // the check runs client-side against already-loaded blocks; no fixed completion marker to wait on
+    await go('desktop-trusted-verified', '/trusted', 'button[aria-pressed]', async () => {
+      await clickText('button', 'Verify');
+      await says('Verified.');
+    });
+    await go('desktop-audit-verified', '/audit', 'ol > li', async () => {
+      await clickText('button', 'Verify log');
+      await says('Verified.');
+      await clickText('ol button[aria-expanded]', 'File checked');
     });
   }
   await evaluate('sessionStorage.clear()');
@@ -132,3 +135,4 @@ for (const [vp, metrics] of [['desktop', { width: 1366, height: 900, deviceScale
 ws.close();
 chrome.kill();
 console.log(problems.length ? problems.join('\n') : 'NO PROBLEMS');
+process.exit(problems.length ? 1 : 0);

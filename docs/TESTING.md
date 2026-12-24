@@ -3,7 +3,7 @@
 ## How to run
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 python -m pytest                     # full suite (~30 s)
 python -m pytest -m security         # attack / abuse scenarios only
 python -m pytest -m "unit"           # fast single-module tests

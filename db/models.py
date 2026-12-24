@@ -3,7 +3,7 @@
 - Users and login sessions: User, AuthSession
 - Analysis: ApkFile, Job, EngineStatus, TrustScore
 - Trusted baselines: TrustedBaseline
-- Audit trail (a signed, hash-linked ledger): AuditBlock, AuditTamperBackup
+- Audit trail (a signed, hash-linked ledger): AuditBlock
 
 Schema changes are managed with Alembic (migrations/).
 """
@@ -148,16 +148,6 @@ class AuditBlock(Base):
     block_hash = Column(String(64), nullable=False, unique=True)
     signature_json = Column(Text, nullable=False)
     key_id = Column(String(32), nullable=False)
-
-
-class AuditTamperBackup(Base):
-    """Demo support only: original copy of a block deliberately altered by the
-    tamper demonstration, so the valid chain can be restored afterwards."""
-    __tablename__ = "audit_tamper_backups"
-
-    block_index = Column(Integer, primary_key=True, autoincrement=False)
-    original_json = Column(Text, nullable=False)
-    tampered_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
 
 
 class TrustedBaseline(Base):

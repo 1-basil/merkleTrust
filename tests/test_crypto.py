@@ -179,32 +179,20 @@ def test_generate_key_script_refuses_repo_paths(tmp_path):
     assert (tmp_path / "k.pem").exists() and (tmp_path / "k.pub.pem").exists()
 
 
-def test_cloud_kms_provider_signing_and_verification():
-    from core.crypto import CloudKmsProvider
-    kms_provider = CloudKmsProvider(provider="mock", key_id="projects/test/keys/sign-1")
-    signer = Signer(kms_provider)
-    assert signer.provider.provider_type == "cloud_kms_mock"
-    env = signer.sign(PAYLOAD)
-    assert env["alg"] == "ECDSA-P256-SHA256"
-    assert env["key_id"] == signer.key_id
-    ring = KeyRing([signer.public_key])
-    res = ring.verify(PAYLOAD, env)
-    assert res.valid is True
+def test_signing_key_from_a_secret_value():
+    key = ec.generate_private_key(ec.SECP256R1())
+    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                            serialization.NoEncryption()).decode()
+    for value in (pem, pem.replace("\n", "\\n")):          # some hosts store newlines escaped
+        signer = load_signer(Settings(env="production", signing_key_pem=value))
+        assert signer.key_id == Signer(key).key_id
+        assert KeyRing([key.public_key()]).verify(PAYLOAD, signer.sign(PAYLOAD)).valid
 
 
-def test_pkcs11_provider_signing_and_verification():
-    from core.crypto import PKCS11Provider
-    p11_provider = PKCS11Provider(token_label="YubiKey-Audit-01")
-    signer = Signer(p11_provider)
-    assert signer.provider.provider_type == "pkcs11"
-    env = signer.sign(PAYLOAD)
-    ring = KeyRing([signer.public_key])
-    assert ring.verify(PAYLOAD, env).valid is True
-
-
-def test_load_signer_with_kms_settings():
-    settings = Settings(env="production", kms_provider="mock", kms_key_id="projects/p/keys/k1")
-    signer = load_signer(settings)
-    assert signer.provider.provider_type == "cloud_kms_mock"
-    env = signer.sign(PAYLOAD)
-    assert KeyRing([signer.public_key]).verify(PAYLOAD, env).valid is True
+def test_production_never_signs_with_a_substitute_key(monkeypatch):
+    """A key service that is not implemented must stop startup, not fall back to a throwaway key."""
+    monkeypatch.setenv("MERKLETRUST_KMS_PROVIDER", "aws")
+    with pytest.raises(KeyConfigurationError):
+        load_signer(Settings(env="production"))
+    with pytest.raises(KeyConfigurationError):
+        load_signer(Settings(env="production", signing_key_pem="not a key"))

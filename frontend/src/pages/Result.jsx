@@ -1,392 +1,374 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import {
-  ArrowLeft, BadgeCheck, CheckCircle2, ChevronDown, FileSearch, Fingerprint, KeyRound, Link2, ListFilter,
-  ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX, XCircle,
-} from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
+import FileTree from '../components/FileTree.jsx';
 import ScanSteps from '../components/ScanSteps.jsx';
-import TrustGauge from '../components/TrustGauge.jsx';
 import {
-  Button, Card, CardHeader, CopyHash, Empty, ErrorBox, FileTypeBadge, InfoTip, SeverityBadge, Spinner, ToneBadge, cx,
+  Barcode, Button, Empty, ErrorBox, Filters, Hash, Notice, Panel, Section, Severity, Spinner, Tag, cx,
 } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
 import {
-  SEVERITIES, SEVERITY_STYLE, TONES, bytes, dateTime, overallTone, shortHash, trustLabel, trustScore, verdictLabel,
+  FILE_TYPES, RISK_BANDS, SEVERITIES, TONES, bytes, dateTime, plural, riskLabel, riskTone, saveJson, shortHash, verdict,
 } from '../lib/format.js';
 
-const TONE_ICON = { good: ShieldCheck, warn: ShieldAlert, bad: ShieldX, neutral: ShieldQuestion };
-
-const BASELINE_TEXT = {
-  CLEAN: ['good', 'Matches the trusted master copy'],
-  MODIFIED: ['bad', 'Differs from the trusted master copy'],
-  CERTIFICATE_CHANGED: ['bad', 'Signed by a different developer key'],
-  BASELINE_INVALID: ['bad', 'Stored master copy failed verification'],
-  NO_BASELINE: ['warn', 'No trusted master copy to compare with'],
-  NOT_APPLICABLE: ['neutral', 'Not applicable (no master copy for this file type)'],
-  UNKNOWN: ['neutral', 'Comparison did not run'],
-};
-
-const APP_SIGNATURE_TEXT = {
-  verified: ['good', 'Developer signature valid'],
-  invalid: ['bad', 'Developer signature broken'],
-  unsigned: ['bad', 'Not signed by any developer'],
-  unverifiable: ['warn', 'Signature algorithm cannot be checked'],
-};
-
 function useScan(jobId) {
-  const [scan, setScan] = useState(null);
-  const [report, setReport] = useState(null);
-  const [error, setError] = useState(null);
-
+  const [state, setState] = useState({});
   useEffect(() => {
     let alive = true;
-    setScan(null);
-    setReport(null);
-    setError(null);
+    setState({});
     (async () => {
       try {
-        for (let i = 0; i < 900 && alive; i += 1) {
-          const s = await api.get(`/scans/${jobId}`);
+        for (;;) {
+          const scan = await api.get(`/scans/${jobId}`);
           if (!alive) return;
-          setScan(s);
-          if (s.status === 'done' || s.status === 'failed') break;
+          setState({ scan });
+          if (scan.status === 'done' || scan.status === 'failed') break;
           await new Promise((r) => setTimeout(r, 1000));
         }
-        const r = await api.get(`/scans/${jobId}/report`);
-        if (alive) setReport(r);
-      } catch (err) {
-        if (alive) setError(err);
+        const report = await api.get(`/scans/${jobId}/report`);
+        if (alive) setState((s) => ({ ...s, report }));
+      } catch (error) {
+        if (alive) setState((s) => ({ ...s, error }));
       }
     })();
     return () => { alive = false; };
   }, [jobId]);
-
-  return { scan, report, error };
+  return state;
 }
 
-// --------------------------------------------------------------- summary --
+// ---------------------------------------------------------- the two answers --
 
-function SummaryCard({ scan, report }) {
-  const r = report.reports || {};
-  const score = r.score || {};
-  const trust = trustScore(score.risk?.score);
-  const verdict = score.verdict?.code;
-  const integrityStatus = score.integrity?.status;
-  const tone = overallTone(trust, verdict);
-  const t = TONES[tone];
-  const Icon = TONE_ICON[tone];
-  const category = report.file_category || 'apk';
-
-  return (
-    <Card className={cx('overflow-hidden shadow-2xl', t.glow)}>
-      <div className="grid gap-6 p-6 md:grid-cols-[auto_1fr] md:items-center">
-        <div className="mx-auto"><TrustGauge value={trust} tone={tone} label={trustLabel(trust)} /></div>
-        <div className="min-w-0 space-y-4">
-          <div>
-            <ToneBadge tone={tone} icon={Icon}>{verdictLabel(verdict, integrityStatus)}</ToneBadge>
-            <h1 className="mt-3 text-xl font-semibold tracking-tight text-zinc-50 sm:text-2xl">
-              {score.verdict?.headline || 'Analysis finished'}
-            </h1>
-            <p className="mt-1 text-sm leading-relaxed text-zinc-400">{score.verdict?.summary}</p>
-          </div>
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-4">
-            <div className="col-span-2 min-w-0 sm:col-span-4">
-              <dt className="text-xs text-zinc-500">File</dt>
-              <dd className="truncate font-medium text-zinc-100" title={scan.filename}>{scan.filename}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-zinc-500">Type</dt>
-              <dd className="mt-0.5"><FileTypeBadge category={category} /></dd>
-            </div>
-            <div>
-              <dt className="text-xs text-zinc-500">Size</dt>
-              <dd className="text-zinc-200">{bytes(r.integrity?.file_size)}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-zinc-500">Scanned</dt>
-              <dd className="text-zinc-200">{dateTime(scan.completed_at || scan.created_at)}</dd>
-            </div>
-            <div>
-              <dt className="flex items-center gap-1 text-xs text-zinc-500">
-                Risk points <InfoTip text="The trust score is 100 minus the risk points the findings below add up to (capped at 100)." />
-              </dt>
-              <dd className="text-zinc-200">{score.risk?.score ?? '—'}</dd>
-            </div>
-            {scan.package_name && (
-              <div className="col-span-2 min-w-0">
-                <dt className="text-xs text-zinc-500">App package</dt>
-                <dd className="truncate font-mono text-xs text-zinc-300">{scan.package_name}</dd>
-              </div>
-            )}
-          </dl>
-        </div>
-      </div>
-      {(score.notes?.length > 0 || Object.keys(report.errors || {}).length > 0) && (
-        <div className="space-y-1 border-t border-white/[0.06] bg-black/20 px-6 py-3 text-xs text-zinc-400">
-          {score.notes?.map((n) => <p key={n}>• {n}</p>)}
-          {Object.entries(report.errors || {}).map(([k, v]) => <p key={k} className="text-amber-300">• {k}: {v}</p>)}
-        </div>
-      )}
-    </Card>
-  );
+function sameAnswer(status, cmp) {
+  const c = cmp?.counts || {};
+  const parts = [[c.modified, 'changed'], [c.added, 'added'], [c.deleted, 'removed']].filter(([n]) => n > 0).map(([n, w]) => `${n} ${w}`);
+  const files = parts.length ? `Files: ${parts.join(', ')}` : 'Every file is the same';
+  const version = cmp?.baseline_label ? ` compared with ${cmp.baseline_label}` : '';
+  switch (status) {
+    case 'CLEAN': return ['good', 'Yes', `All ${c.unchanged ?? ''} files match${version}`];
+    case 'MODIFIED':
+      return cmp?.signature_status === 'verified'
+        ? ['warn', 'No, but the same developer signed it', `${files}${version}`]
+        : ['bad', 'No', `${files}${version}. The developer’s signature is not valid.`];
+    case 'CERTIFICATE_CHANGED': return ['bad', 'No, someone else signed it', `${files}${version}`];
+    case 'BASELINE_INVALID': return ['bad', 'Cannot tell', 'The stored trusted version failed its own check and was not used'];
+    case 'NO_BASELINE': return ['warn', 'Cannot tell yet', 'No approved version of this app exists to compare with'];
+    default: return ['neutral', 'Cannot tell', 'The comparison did not run'];
+  }
 }
 
-// ------------------------------------------------------------- integrity --
-
-function Row({ label, tip, children }) {
+function Answer({ question, tone, answer, detail, children }) {
   return (
-    <div className="grid gap-1.5 py-3 sm:grid-cols-[200px_1fr] sm:items-center sm:gap-4">
-      <dt className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">{label}{tip && <InfoTip text={tip} />}</dt>
-      <dd className="min-w-0">{children}</dd>
+    <div className="p-6 sm:p-8">
+      <h2 className="text-ink-2">{question}</h2>
+      <p className={cx('mt-2 text-2xl leading-8 tracking-[-0.01em]', TONES[tone].text)}>{answer}</p>
+      {detail && <p className="mt-1 leading-5 text-ink-2">{detail}</p>}
+      {children}
     </div>
   );
 }
 
-function StatusLine({ map, status }) {
-  const [tone, text] = map[status] || ['neutral', status || 'Not available'];
-  const Icon = { good: CheckCircle2, bad: XCircle, warn: ShieldAlert, neutral: ShieldQuestion }[tone];
-  return <span className={cx('inline-flex items-center gap-1.5 text-sm', TONES[tone].text)}><Icon className="size-4" aria-hidden="true" />{text}</span>;
-}
-
-function IntegrityCard({ jobId, report }) {
-  const r = report.reports || {};
-  const integ = r.integrity || {};
-  const repo = r.repository;
-  const isApk = (report.file_category || 'apk') === 'apk';
-  const [check, setCheck] = useState(null);
-  const [checking, setChecking] = useState(false);
-  const [checkError, setCheckError] = useState(null);
-  const [merkleCheck, setMerkleCheck] = useState(null);
-  const [merkleChecking, setMerkleChecking] = useState(false);
-  const [merkleError, setMerkleError] = useState(null);
-
-  const verify = useCallback(async () => {
-    setChecking(true);
-    setCheckError(null);
-    try {
-      setCheck(await api.post(`/scans/${jobId}/verify`));
-    } catch (err) {
-      setCheckError(err);
-    } finally {
-      setChecking(false);
-    }
-  }, [jobId]);
-
-  const verifyMerkle = useCallback(async () => {
-    setMerkleChecking(true);
-    setMerkleError(null);
-    try {
-      setMerkleCheck(await api.get(`/scans/${jobId}/merkle-proof`));
-    } catch (err) {
-      setMerkleError(err);
-    } finally {
-      setMerkleChecking(false);
-    }
-  }, [jobId]);
-
-  const primaryRoot = isApk ? integ.merkle_root : integ.chunk_merkle_root;
-
+function RiskScale({ score, tone }) {
   return (
-    <Card>
-      <CardHeader icon={Fingerprint} title="Integrity & Authenticity"
-        subtitle="The cryptographic proof that this exact file was analysed and that the result has not been changed since." />
-      <dl className="divide-y divide-white/[0.05] px-5">
-        <Row label="Merkle root (file fingerprint)"
-          tip={isApk
-            ? 'A unique fingerprint built from the SHA-256 of every file inside the app. If even one file changes, this fingerprint changes completely.'
-            : 'A unique fingerprint representing every chunk of this file. If even a single byte changes, this fingerprint changes completely.'}>
-          <CopyHash value={primaryRoot} display={shortHash(primaryRoot, 16)} />
-        </Row>
-        {isApk && (
-          <Row label="Chunk fingerprint" tip="The same idea applied to the raw bytes in 64 KB pieces. Used to locate where a change happened.">
-            <CopyHash value={integ.chunk_merkle_root} display={shortHash(integ.chunk_merkle_root, 16)} />
-          </Row>
-        )}
-        <Row label="SHA-256 of the whole file" tip="A standard fingerprint of the complete file. Anyone can recompute it with common tools (e.g. sha256sum) to confirm they have the same file.">
-          <CopyHash value={integ.sha256} display={shortHash(integ.sha256, 16)} />
-        </Row>
-        <Row label="How it was fingerprinted">
-          <span className="text-sm text-zinc-300">
-            {isApk ? `${integ.file_count ?? '—'} files inside the app, and ` : ''}
-            {integ.chunk_count ?? '—'} chunk{integ.chunk_count === 1 ? '' : 's'} of {bytes(integ.chunk_size)} in a Merkle tree {integ.tree_depth ?? '—'} levels deep
-          </span>
-        </Row>
-        {isApk && (
-          <>
-            <Row label="Trusted master copy" tip="Compared with the administrator-approved original of this app (a baseline).">
-              <StatusLine map={BASELINE_TEXT} status={r.tamper?.integrity?.status} />
-            </Row>
-            <Row label="App signature" tip="Android apps are signed by their developer. A broken signature means the app was changed after signing.">
-              <StatusLine map={APP_SIGNATURE_TEXT} status={r.static?.signature?.status} />
-            </Row>
-          </>
-        )}
-      </dl>
-
-      <div className="m-5 mt-2 rounded-xl border p-4 transition-colors
-        data-[ok=true]:border-emerald-500/25 data-[ok=true]:bg-emerald-500/[0.06] data-[ok=false]:border-red-500/25 data-[ok=false]:bg-red-500/[0.06]"
-        data-ok={Boolean(repo)}>
-        {repo ? (
-          <div className="flex flex-wrap items-start gap-3">
-            <span className="grid size-10 shrink-0 place-items-center rounded-full bg-emerald-500/15 ring-1 ring-emerald-500/40">
-              <BadgeCheck className="size-5 text-emerald-300" aria-hidden="true" />
-            </span>
-            <div className="min-w-0 flex-1 space-y-1">
-              <p className="text-sm font-semibold text-emerald-200">Digitally signed & recorded</p>
-              <p className="text-sm text-zinc-300">
-                Signed with an ECDSA P-256 private key. Proof of non-repudiation recorded in{' '}
-                <Link to="/chain" className="text-emerald-300 underline-offset-2 hover:underline">audit block #{repo.block_index}</Link>.
-              </p>
-              <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1 text-xs text-zinc-500">
-                <span className="flex items-center gap-1"><KeyRound className="size-3.5" aria-hidden="true" /> Key {repo.key_id}</span>
-                <span className="flex items-center gap-1"><Link2 className="size-3.5" aria-hidden="true" /> Block {shortHash(repo.block_hash)}</span>
-                <span>{dateTime(repo.timestamp)}</span>
-              </div>
+    <div className="mt-6" aria-hidden="true">
+      <div className="relative flex h-2 gap-0.5">
+        {RISK_BANDS.map(([name, from, to]) => {
+          const filled = Math.max(0, Math.min(1, (score - from) / (to - from)));
+          return (
+            <div key={name} className="h-full bg-sunk first:rounded-l-sm last:rounded-r-sm" style={{ width: `${to - from}%` }}>
+              <div className={cx('h-full', TONES[tone].solid)} style={{ width: `${filled * 100}%` }} />
             </div>
-            <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
-              <Button variant="secondary" onClick={verify} loading={checking}>
-                <ShieldCheck className="size-4" aria-hidden="true" /> Verify now
-              </Button>
-              <Button variant="secondary" onClick={verifyMerkle} loading={merkleChecking}>
-                <Link2 className="size-4" aria-hidden="true" /> Check Merkle inclusion
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <p className="flex items-center gap-2 text-sm text-red-200">
-            <XCircle className="size-4" aria-hidden="true" /> This result was not sealed in the audit ledger.
-          </p>
-        )}
-        {check && (
-          <div className={cx('mt-3 rounded-lg px-3 py-2 text-sm animate-fade-in', check.valid ? 'bg-emerald-500/10 text-emerald-200' : 'bg-red-500/10 text-red-200')}>
-            {check.valid
-              ? '✅ Verified: the stored report matches its sealed fingerprint, the signature is valid and the ledger is intact.'
-              : `❌ Verification failed: ${(check.reasons || []).join(' ') || 'the report does not match its sealed record.'}`}
-          </div>
-        )}
-        <ErrorBox error={checkError} className="mt-3" />
-        {merkleCheck && (
-          <div className={cx('mt-3 rounded-lg px-3 py-2 text-sm animate-fade-in',
-            merkleCheck.valid ? 'bg-emerald-500/10 text-emerald-200' : 'bg-red-500/10 text-red-200')}>
-            {merkleCheck.valid
-              ? `✅ Included: this report is leaf #${merkleCheck.entry_index} of a ${merkleCheck.tree_size}-leaf `
-                + 'Merkle tree spanning every file analysed so far, and the proof recomputes the current root.'
-              : '❌ This report could not be proven to be in the current Merkle tree.'}
-          </div>
-        )}
-        <ErrorBox error={merkleError} className="mt-3" />
+          );
+        })}
       </div>
-    </Card>
+      <div className="mt-1.5 flex text-[13px] text-ink-3">
+        {RISK_BANDS.map(([name, from, to]) => <span key={name} style={{ width: `${to - from}%` }}>{name}</span>)}
+      </div>
+    </div>
   );
 }
 
-// -------------------------------------------------------------- findings --
+function Summary({ scan, report, comparison }) {
+  const score = report.reports?.score || {};
+  const risk = score.risk || {};
+  const [tone, label] = verdict(score.verdict?.code, score.integrity?.status);
+  const isApk = (report.file_category || 'apk') === 'apk';
+  const [sTone, sAnswer, sDetail] = sameAnswer(score.integrity?.status, comparison);
+  const rTone = riskTone(risk.level);
+  const scored = typeof risk.score === 'number';
+  // One critical finding lifts the level to at least High, whatever the points add up to.
+  const raised = scored && riskLabel(risk.level) !== RISK_BANDS.findLast(([, from]) => risk.score >= from)[0];
+  const meta = [FILE_TYPES[report.file_category || 'apk'], scan.package_name,
+    report.reports?.static?.version_name && `version ${report.reports.static.version_name}`,
+    bytes(report.reports?.integrity?.file_size), `checked ${dateTime(scan.completed_at || scan.created_at)} by ${scan.submitted_by}`].filter(Boolean);
+  const notes = [...(score.notes || []), ...Object.entries(report.errors || {}).map(([k, v]) => `${k}: ${v}`)];
+  return (
+    <>
+      <header className="mb-8">
+        <Tag tone={tone}>{label}</Tag>
+        <h1 className="mt-3 break-words text-[28px] leading-9 tracking-[-0.01em]">{scan.filename}</h1>
+        <p className="mt-1 leading-5 text-ink-2">{meta.join(', ')}</p>
+      </header>
+      <Panel className={cx('grid divide-y divide-line', isApk && 'md:grid-cols-2 md:divide-x md:divide-y-0')}>
+        {isApk && <Answer question="Is it the trusted version?" tone={sTone} answer={sAnswer} detail={sDetail} />}
+        <Answer question={isApk ? 'Is it dangerous?' : 'Is anything wrong with it?'} tone={rTone}
+          answer={scored ? `${riskLabel(risk.level)} risk, ${risk.score} of 100` : 'Not scored'} detail={score.verdict?.summary}>
+          {scored && <RiskScale score={risk.score} tone={rTone} />}
+          {raised && <p className="mt-3 text-[13px] leading-5 text-ink-3">The points alone fall in a lower band. A critical finding raises the level to {riskLabel(risk.level)}.</p>}
+        </Answer>
+      </Panel>
+      {notes.length > 0 && <ul className="mt-4 space-y-1 text-[13px] leading-5 text-ink-3">{notes.map((n) => <li key={n}>{n}</li>)}</ul>}
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ changes --
+
+function Proof({ jobId, path }) {
+  const [state, setState] = useState({});
+  useEffect(() => {
+    let alive = true;
+    setState({});
+    api.get(`/scans/${jobId}/files/proof`, { path }).then((proof) => alive && setState({ proof }), (error) => alive && setState({ error }));
+    return () => { alive = false; };
+  }, [jobId, path]);
+  const { proof, error } = state;
+  if (error) return <ErrorBox error={error} />;
+  if (!proof) return <p className="text-ink-3">Checking {path}</p>;
+  const line = (label, value, tone) => (
+    <div className="grid items-center gap-x-6 gap-y-1 sm:grid-cols-[120px_176px_1fr]">
+      <dt className="text-ink-2">{label}</dt>
+      {value ? <><Barcode value={value} tone={tone} /><dd className="min-w-0"><Hash value={value} /></dd></> : <dd className="text-ink-3 sm:col-span-2">Not present</dd>}
+    </div>
+  );
+  return (
+    <div>
+      <h3 className="break-all font-mono text-[13px] font-medium">{proof.path}</h3>
+      <p className="mt-1 leading-5 text-ink-2">{proof.explanation}</p>
+      <dl className="mt-4 space-y-3">
+        {line('Trusted file', proof.baseline_sha256)}
+        {line('This file', proof.current_sha256, proof.current_file_verified ? undefined : 'bad')}
+        {line('Trusted root', proof.trusted_root)}
+      </dl>
+      {proof.proof.length > 0 && (
+        <p className="mt-4 text-[13px] leading-5 text-ink-3">
+          Checked by hashing the file’s fingerprint with {plural(proof.proof.length, 'neighbouring value')} up to the trusted root.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Declared({ diff, version, certificate }) {
+  const lists = [
+    ['Permissions added', diff.permissions_added], ['Permissions removed', diff.permissions_removed],
+    ['Components added', diff.components_added], ['Components removed', diff.components_removed],
+    ['Newly open to other apps', diff.newly_exported_components], ['Sensitive code added', diff.dangerous_apis_added],
+    ['Web addresses added', diff.network_urls_added],
+    ['Settings changed', (diff.flags_changed || []).map((f) => `${f.flag}: ${f.baseline ?? 'not set'} to ${f.current ?? 'not set'}`)],
+  ].filter(([, v]) => v?.length);
+  if (version?.changed) lists.unshift(['App version', [`${version.baseline.name} (${version.baseline.code}) to ${version.current.name} (${version.current.code})`]]);
+  if (certificate?.changed) lists.unshift(['Signed by', [`Trusted: ${certificate.baseline_subject}`, `This app: ${certificate.current_subject || 'nobody'}`]]);
+  if (!lists.length) return null;
+  return (
+    <dl className="divide-y divide-line border-t border-line">
+      {lists.map(([label, values]) => (
+        <div key={label} className="grid gap-x-6 gap-y-1 px-6 py-3 sm:grid-cols-[200px_1fr]">
+          <dt className="text-ink-2">{label}</dt>
+          <dd className="min-w-0 space-y-0.5 font-mono text-[13px] leading-5">{values.map((v) => <p key={v} className="break-words">{v}</p>)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Changes({ jobId, comparison, files }) {
+  const first = [...comparison.files.modified, ...comparison.files.added, ...comparison.files.deleted][0]?.path;
+  const [selected, setSelected] = useState(first);
+  return (
+    <Section title={first ? 'What changed' : 'Files compared'}
+      note={first
+        ? 'Each file is a leaf of the app’s Merkle tree. Red lines run from the changed files to the root. Select a changed file to check it against the trusted version.'
+        : comparison.merkle?.match
+          ? 'Each file is a leaf of the app’s Merkle tree, and the root equals the trusted root.'
+          : 'Each file is a leaf of the app’s Merkle tree. The app’s own files are the same; the root differs because its signature files do.'}>
+      <Panel>
+        <div className="overflow-hidden p-4 sm:p-6"><FileTree files={files} comparison={comparison.files} selected={selected} onSelect={setSelected} /></div>
+        {selected && <div className="border-t border-line p-6"><Proof jobId={jobId} path={selected} /></div>}
+        <Declared diff={comparison.manifest_diff || {}} version={comparison.version} certificate={comparison.certificate} />
+      </Panel>
+    </Section>
+  );
+}
+
+// ----------------------------------------------------------------- findings --
 
 function Finding({ f }) {
   const [open, setOpen] = useState(false);
   return (
-    <li className="px-5 py-4">
+    <li>
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
-        className="flex w-full items-start gap-3 text-left">
-        <SeverityBadge severity={f.severity} />
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-zinc-100">{f.title}</p>
-          <p className="mt-1 text-sm leading-relaxed text-zinc-400">{f.explanation}</p>
-        </div>
-        <ChevronDown className={cx('mt-0.5 size-4 shrink-0 text-zinc-500 transition', open && 'rotate-180')} aria-hidden="true" />
+        className="grid w-full gap-x-6 gap-y-1 px-6 py-4 text-left transition-colors hover:bg-page sm:grid-cols-[88px_1fr_auto]">
+        <span className="self-start leading-5"><Severity level={f.severity} /></span>
+        <span className="min-w-0">
+          <span className="block text-[15px] font-medium leading-5">{f.title}</span>
+          <span className="mt-1 block max-w-[76ch] leading-5 text-ink-2">{f.explanation}</span>
+        </span>
+        <span className="flex items-center gap-3 self-start text-ink-3">
+          {f.points > 0 && <span className="font-mono text-[13px] tabular-nums">{f.points} pts</span>}
+          <ChevronDown className={cx('size-4 transition-transform', open && 'rotate-180')} strokeWidth={1.5} aria-hidden="true" />
+        </span>
       </button>
       {open && (
-        <div className="mt-3 space-y-3 pl-0 text-sm animate-fade-in sm:pl-[72px]">
-          {f.evidence && (
-            <div>
-              <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">What was found</p>
-              <p className="mt-1 break-words rounded-lg bg-black/30 px-3 py-2 font-mono text-xs leading-relaxed text-zinc-300">{f.evidence}</p>
-            </div>
-          )}
-          {f.recommendation && (
-            <div>
-              <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">What to do</p>
-              <p className="mt-1 text-zinc-300">{f.recommendation}</p>
-            </div>
-          )}
-          <p className="text-xs text-zinc-500">
-            {f.technical} · reported by the {f.source} check{f.points > 0 ? ` · ${f.points} risk points` : ''}
-          </p>
-        </div>
+        <dl className="space-y-4 px-6 pb-6 sm:pl-[136px]">
+          {f.evidence && <div><dt className="text-ink-3">Evidence</dt><dd className="mt-1 max-w-[84ch] break-words font-mono text-[13px] leading-5">{f.evidence}</dd></div>}
+          {f.recommendation && <div><dt className="text-ink-3">What to do</dt><dd className="mt-1 max-w-[76ch] leading-5">{f.recommendation}</dd></div>}
+          {f.technical && <div><dt className="text-ink-3">Rule</dt><dd className="mt-1 leading-5">{f.technical}</dd></div>}
+        </dl>
       )}
     </li>
   );
 }
 
-function FindingsCard({ findings }) {
+function Findings({ findings }) {
   const counts = useMemo(() => Object.fromEntries(SEVERITIES.map((s) => [s, findings.filter((f) => f.severity === s).length])), [findings]);
-  const hasIssues = findings.some((f) => f.severity !== 'info');
+  const issues = findings.length - counts.info;
   const [filter, setFilter] = useState('issues');
-  const shown = findings.filter((f) => (filter === 'all' ? true : filter === 'issues' ? f.severity !== 'info' : f.severity === filter));
-
-  const chip = (key, label, count, style) => (
-    <button key={key} type="button" onClick={() => setFilter(key)} aria-pressed={filter === key}
-      className={cx('inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ring-1 ring-inset transition',
-        filter === key ? style || 'bg-white/10 text-zinc-100 ring-white/20' : 'text-zinc-400 ring-white/10 hover:text-zinc-200')}>
-      {label}<span className="tabular-nums opacity-70">{count}</span>
-    </button>
-  );
-
+  const shown = findings.filter((f) => filter === 'all' || (filter === 'issues' ? f.severity !== 'info' : f.severity === filter));
+  const options = [['issues', 'Issues', issues], ...SEVERITIES.filter((s) => counts[s]).map((s) => [s, s === 'info' ? 'Notes' : s[0].toUpperCase() + s.slice(1), counts[s]]), ['all', 'All', findings.length]];
   return (
-    <Card>
-      <CardHeader icon={FileSearch} title="Security Findings"
-        subtitle="Everything the analysis noticed, explained in plain English. Click a finding for the evidence and what to do." />
-      <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.06] px-5 py-3">
-        <ListFilter className="size-4 text-zinc-500" aria-hidden="true" />
-        {chip('issues', 'Issues', findings.length - counts.info)}
-        {SEVERITIES.map((s) => counts[s] > 0 && chip(s, s[0].toUpperCase() + s.slice(1), counts[s], SEVERITY_STYLE[s]))}
-        {chip('all', 'All', findings.length)}
-      </div>
-      {shown.length === 0 ? (
-        <Empty icon={hasIssues ? ListFilter : ShieldCheck} title={hasIssues ? 'Nothing at this level' : 'No security issues found'}>
-          {hasIssues ? 'Choose another filter above.' : 'Only informational notes were recorded. Select “All” to see them.'}
-        </Empty>
-      ) : (
-        <ul className="divide-y divide-white/[0.05]">
-          {shown.map((f, i) => <Finding key={`${f.id}-${f.source}-${i}`} f={f} />)}
-        </ul>
-      )}
-    </Card>
+    <Section title="Findings" note="Related findings are counted once, so the points here can add up to more than the risk score."
+      action={<Filters label="Filter findings" options={options} value={filter} onChange={setFilter} />}>
+      <Panel className="overflow-hidden">
+        {shown.length === 0
+          ? <Empty title="No issues found">{counts.info > 0 && 'The analysis left only informational notes. Choose All to read them.'}</Empty>
+          : <ul className="divide-y divide-line">{shown.map((f, i) => <Finding key={`${f.id}-${f.source}-${i}`} f={f} />)}</ul>}
+      </Panel>
+    </Section>
   );
 }
 
-// ------------------------------------------------------------------ page --
+// -------------------------------------------------- fingerprints and record --
+
+function Row({ label, children }) {
+  return (
+    <div className="grid gap-x-6 gap-y-1 px-6 py-3 sm:grid-cols-[200px_1fr] sm:items-center">
+      <dt className="text-ink-2">{label}</dt>
+      <dd className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-1">{children}</dd>
+    </div>
+  );
+}
+
+const SIGNATURE = {
+  verified: ['good', 'Valid'], invalid: ['bad', 'Broken'], unsigned: ['bad', 'Not signed'], unverifiable: ['warn', 'Cannot be checked'],
+};
+
+function Fingerprints({ report }) {
+  const { integrity = {}, static: app } = report.reports || {};
+  const isApk = (report.file_category || 'apk') === 'apk';
+  const root = isApk ? integrity.merkle_root : integrity.chunk_merkle_root;
+  const [tone, label] = SIGNATURE[app?.signature?.status] || ['neutral', 'Not checked'];
+  const schemes = (app?.signature?.schemes_present || []).join(', ');
+  return (
+    <Section title="Fingerprints" note="Anyone holding the same file can recompute these values.">
+      <Panel>
+        <dl className="divide-y divide-line">
+          <Row label={isApk ? `Merkle root of ${plural(integrity.file_count ?? 0, 'file')}` : `Merkle root of ${plural(integrity.chunk_count ?? 0, 'block')}`}>
+            <Barcode value={root} /><Hash value={root} />
+          </Row>
+          <Row label="SHA-256 of the whole file"><Barcode value={integrity.sha256} /><Hash value={integrity.sha256} /></Row>
+          {isApk && app && (
+            <>
+              <Row label="Developer signature"><span className={TONES[tone].text}>{label}{schemes && ` (${schemes})`}</span></Row>
+              {app.certificate?.sha256 && (
+                <>
+                  <Row label="Signing certificate"><Barcode value={app.certificate.sha256} /><Hash value={app.certificate.sha256} /></Row>
+                  <Row label="Certificate name"><span className="break-words font-mono text-[13px]">{app.certificate.subject}</span></Row>
+                </>
+              )}
+            </>
+          )}
+        </dl>
+      </Panel>
+    </Section>
+  );
+}
+
+function Record({ jobId, record }) {
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState(null);
+  const [report, setReport] = useState(null);
+  const [tree, setTree] = useState(null);
+
+  const run = async (name, fn) => {
+    setBusy(name);
+    setError(null);
+    try { await fn(); } catch (err) { setError(err); } finally { setBusy(null); }
+  };
+  const verify = () => run('verify', async () => {
+    const [r, t] = await Promise.all([api.post(`/scans/${jobId}/verify`), api.get(`/scans/${jobId}/merkle-proof`)]);
+    setReport(r);
+    setTree(t);
+  });
+  const download = () => run('bundle', async () => saveJson(`merkletrust-${jobId.slice(0, 8)}.json`, await api.get(`/scans/${jobId}/bundle`)));
+
+  if (!record) {
+    return <Section title="Signed record"><Notice tone="bad">This result was not recorded in the audit log, so later changes to it cannot be detected.</Notice></Section>;
+  }
+  const ok = report?.valid && tree?.valid;
+  return (
+    <Section title="Signed record"
+      note={<>This report was sealed as <Link to="/audit" className="text-accent hover:underline">audit entry {record.block_index}</Link> on {dateTime(record.timestamp)}, signed with key <span className="font-mono text-[13px]">{record.key_id}</span>.</>}
+      action={(
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={download} loading={busy === 'bundle'}>Download proof</Button>
+          <Button onClick={verify} loading={busy === 'verify'}>Verify report</Button>
+        </div>
+      )}>
+      <Panel>
+        <dl className="divide-y divide-line">
+          <Row label="Sealed report"><Barcode value={record.report_sha256} /><Hash value={record.report_sha256} /></Row>
+          <Row label="Audit entry"><Barcode value={record.block_hash} /><Hash value={record.block_hash} /></Row>
+        </dl>
+      </Panel>
+      <ErrorBox error={error} className="mt-4" />
+      {report && tree && (
+        <Notice tone={ok ? 'good' : 'bad'} role="status" className="mt-4">
+          {ok
+            ? `Verified. The stored report is the one that was sealed, its signature is valid, and it is number ${tree.entry_index + 1} of ${plural(tree.tree_size, 'report')} under the current root ${shortHash(tree.root, 8)}.`
+            : `Verification failed. ${(report.reasons || []).join(' ') || 'This report is not part of the current record.'}`}
+        </Notice>
+      )}
+    </Section>
+  );
+}
+
+// --------------------------------------------------------------------- page --
 
 export default function Result() {
   const { jobId } = useParams();
   const { scan, report, error } = useScan(jobId);
+  useEffect(() => { document.title = `${scan?.filename || 'Result'} · MerkleTrust`; }, [scan?.filename]);
 
-  const back = (
-    <Link to="/history" className="mb-4 inline-flex items-center gap-1.5 text-sm text-zinc-400 hover:text-zinc-100">
-      <ArrowLeft className="size-4" aria-hidden="true" /> Scan history
-    </Link>
-  );
-
-  if (error) return <div>{back}<ErrorBox error={error} /></div>;
-  if (!scan) return <Spinner label="Loading scan…" />;
+  if (error && !scan) return <ErrorBox error={error} />;
+  if (!scan) return <Spinner label="Loading result" />;
   if (!report) {
     return (
-      <div className="mx-auto max-w-xl animate-fade-in">
-        {back}
-        <Card className="p-6">
-          <p className="mb-1 text-sm font-medium text-zinc-100">Analysing {scan.filename}</p>
-          <p className="mb-4 text-xs text-zinc-500">This page updates automatically.</p>
-          <ScanSteps scan={scan} />
-        </Card>
+      <div className="max-w-xl">
+        <h1 className="mb-6 break-words text-[28px] leading-9 tracking-[-0.01em]">{scan.filename}</h1>
+        {error ? <ErrorBox error={scan.error ? new Error(scan.error) : error} /> : <Panel className="p-6 sm:p-8"><ScanSteps scan={scan} /></Panel>}
       </div>
     );
   }
-
+  const { tamper, integrity, score, repository } = report.reports || {};
+  const base = tamper?.baseline;
+  const comparison = tamper?.integrity?.files ? { ...tamper.integrity, baseline_label: base && `trusted version ${base.app_version_name || base.baseline_version}` } : null;
   return (
-    <div className="space-y-6 animate-fade-in">
-      <div>{back}<SummaryCard scan={scan} report={report} /></div>
-      <IntegrityCard jobId={jobId} report={report} />
-      <FindingsCard findings={report.reports?.score?.all_findings || []} />
-    </div>
+    <>
+      <Summary scan={scan} report={report} comparison={comparison} />
+      {comparison && integrity?.files && <Changes key={jobId} jobId={jobId} comparison={comparison} files={integrity.files} />}
+      <Findings key={`f-${jobId}`} findings={score?.all_findings || []} />
+      <Fingerprints report={report} />
+      <Record key={`r-${jobId}`} jobId={jobId} record={repository} />
+    </>
   );
 }

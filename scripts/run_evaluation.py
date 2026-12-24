@@ -58,6 +58,7 @@ def run() -> dict:
     from core.config import get_settings
     from db.database import SessionLocal
     from db.models import AuditBlock, TrustedBaseline
+    from scripts.audit_attack import tamper_block
 
     manifest = json.loads((DATASET / "manifest.json").read_text(encoding="utf-8"))
     client = TestClient(create_app())
@@ -146,14 +147,18 @@ def run() -> dict:
     v = chain_valid()
     record("C-chain", "Untouched audit chain", False, not v["valid"], f"{v['length']} blocks")
 
-    # ledger tampering via the demonstration endpoint (restored after each)
+    # audit log tampering in the database (restored after each)
     middle = chain_valid()["length"] // 2
     for cid, mode, desc in (("K01", "edit_payload", "Audit block event data edited"),
                             ("K02", "rewrite_block", "Audit block edited and its hash recomputed")):
-        client.post("/api/v1/audit/demo/tamper", headers=admin, json={"block_index": middle, "mode": mode}).raise_for_status()
+        with SessionLocal() as db:
+            restore = tamper_block(db, middle, mode)
+            db.commit()
         v = chain_valid()
         record(cid, desc, True, not v["valid"], v["summary"][:160])
-        client.post("/api/v1/audit/demo/restore", headers=admin).raise_for_status()
+        with SessionLocal() as db:
+            restore(db)
+            db.commit()
 
     # report tampering on disk
     target = next(c for c in cases if c["id"] == "D05")

@@ -58,4 +58,4 @@ def summary(_user: CurrentUser = Depends(current_user), db: Session = Depends(ge
 def health(db: Session = Depends(get_db), settings: Settings = Depends(settings_dep)):
     """Liveness/readiness without authentication. Exposes no sensitive detail."""
     db.execute(text("SELECT 1"))
-    return {"status": "ok", "demo_enabled": settings.demo_enabled, "max_upload_mb": settings.max_upload_mb}
+    return {"status": "ok", "max_upload_mb": settings.max_upload_mb}

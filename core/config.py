@@ -7,6 +7,8 @@ All settings use the ``MERKLETRUST_`` prefix and may also be placed in a local
     MERKLETRUST_DATA_DIR              runtime data (SQLite DB, job workspaces); default ./data
     MERKLETRUST_DATABASE_URL          SQLAlchemy URL; default sqlite:///<data_dir>/merkletrust.db
     MERKLETRUST_SIGNING_KEY_PATH      PEM (PKCS#8) ECDSA P-256 private key
+    MERKLETRUST_SIGNING_KEY_PEM       the same key as a value, for hosts with a secret store and
+                                      no private file system (the path wins if both are set)
     MERKLETRUST_SIGNING_KEY_PASSWORD  password if that PEM is encrypted
     MERKLETRUST_TRUSTED_KEYS_DIR      directory of *.pem public keys of retired
                                       signing keys (still accepted for verification)
@@ -21,7 +23,8 @@ All settings use the ``MERKLETRUST_`` prefix and may also be placed in a local
     MERKLETRUST_JOB_WORKERS           concurrent analysis jobs (default 2)
     MERKLETRUST_MAX_QUEUED_JOBS       queued jobs before uploads get HTTP 503 (default 20)
     MERKLETRUST_JOB_EXECUTION         "thread" (default) or "inline" (tests: run synchronously)
-    MERKLETRUST_ENABLE_DEMO           tamper/restore demo endpoints (default: on unless production)
+    MERKLETRUST_BOOTSTRAP_ADMIN_USERNAME / MERKLETRUST_BOOTSTRAP_ADMIN_PASSWORD
+                                      administrator created at startup while no account exists
     MERKLETRUST_AUTO_MIGRATE          apply database migrations at startup (default true)
     MERKLETRUST_LOG_LEVEL / MERKLETRUST_LOG_JSON
 
@@ -53,16 +56,10 @@ class Settings(BaseSettings):
     database_url: str | None = None
 
     signing_key_path: Path | None = None
+    signing_key_pem: SecretStr | None = None
     signing_key_password: SecretStr | None = None
     trusted_keys_dir: Path | None = None
     dev_key_dir: Path = Path.home() / ".merkletrust" / "keys"
-
-    kms_provider: Literal["none", "mock", "aws", "gcp", "azure", "pkcs11"] = "none"
-    kms_key_id: str | None = None
-    kms_endpoint: str | None = None
-    pkcs11_module_path: Path | None = None
-    pkcs11_pin: SecretStr | None = None
-    pkcs11_token_label: str | None = None
 
     cors_origins: list[str] = []
     max_upload_mb: int = 100
@@ -70,7 +67,8 @@ class Settings(BaseSettings):
     job_workers: int = 2
     max_queued_jobs: int = 20
     job_execution: Literal["thread", "inline"] = "thread"
-    enable_demo: bool | None = None
+    bootstrap_admin_username: str | None = None
+    bootstrap_admin_password: SecretStr | None = None
     auto_migrate: bool = True
     log_level: str = "INFO"
     log_json: bool = True
@@ -91,10 +89,6 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.env == "production"
-
-    @property
-    def demo_enabled(self) -> bool:
-        return (not self.is_production) if self.enable_demo is None else self.enable_demo
 
     @property
     def jobs_dir(self) -> Path:

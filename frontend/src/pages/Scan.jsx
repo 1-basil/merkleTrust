@@ -1,25 +1,51 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { AlertTriangle, FileUp, Fingerprint, Link2, ScanSearch, ShieldCheck, UploadCloud, X } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
 import ScanSteps from '../components/ScanSteps.jsx';
-import { Button, Card, CardHeader, ErrorBox, FileTypeBadge, PageHeader, ProgressBar, cx } from '../components/ui.jsx';
+import { Button, ErrorBox, Notice, PageHeader, Panel, Section, Tag, cx } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
-import { ACCEPT, bytes, detectFile } from '../lib/format.js';
-
-const SUPPORTED = [
-  ['Android apps', 'APK'],
-  ['Images', 'PNG · JPG · GIF · WebP'],
-  ['Video', 'MP4 · MKV · WebM'],
-  ['Audio', 'MP3 · WAV · M4A'],
-  ['Web pages', 'HTML · JS'],
-  ['Documents', 'PDF'],
-];
+import { ACCEPT, FILE_TYPES, bytes, dateTime, detectFile, verdict } from '../lib/format.js';
 
 const HOW = [
-  { icon: Fingerprint, title: 'Fingerprint', text: 'The file is split into 64 KB pieces. Each piece gets a SHA-256 fingerprint, and all of them combine into one Merkle root — change one byte and it changes completely.' },
-  { icon: ScanSearch, title: 'Inspect', text: 'Apps are checked against their trusted master copy and their signature. Images, media, pages and PDFs are checked for hidden attachments, unsafe scripts and leaked metadata.' },
-  { icon: Link2, title: 'Seal', text: 'The result is signed with the server’s private key and chained to every earlier result, so nobody can quietly edit history.' },
+  ['Fingerprint', 'Every file inside the app gets a SHA-256 fingerprint, and all of them are joined into one Merkle root.'],
+  ['Compare', 'Apps are compared with their approved version file by file, including who signed them. Other files are checked for hidden data, unsafe scripts and leaked metadata.'],
+  ['Record', 'The report is signed and added to the audit log, so a later edit to it can be detected.'],
 ];
+
+function Recent() {
+  const [items, setItems] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    api.get('/scans', { limit: 6 }).then((d) => alive && setItems(d.items), () => alive && setItems([]));
+    return () => { alive = false; };
+  }, []);
+  if (!items) return null;
+  return (
+    <aside>
+      <div className="flex items-baseline justify-between">
+        <h2 className="text-lg leading-6">Recent checks</h2>
+        {items.length > 0 && <Link to="/history" className="text-accent hover:underline">All checks</Link>}
+      </div>
+      {items.length === 0 && <p className="mt-3 leading-5 text-ink-2">Nothing has been checked yet. Results appear here once you add a file.</p>}
+      <ul className="mt-3 divide-y divide-line border-y border-line empty:hidden">
+        {items.map((s) => {
+          const finished = s.status === 'done' || s.status === 'failed';
+          const [tone, label] = finished ? verdict(s.result?.verdict || 'ANALYSIS_FAILED', s.result?.integrity_status) : ['neutral', 'Running'];
+          return (
+            <li key={s.id}>
+              <Link to={`/results/${s.id}`} className="group flex items-center gap-4 py-3">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium group-hover:underline">{s.filename}</span>
+                  <span className="block text-[13px] text-ink-3">{dateTime(s.created_at)}</span>
+                </span>
+                <Tag tone={tone}>{label}</Tag>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </aside>
+  );
+}
 
 export default function Scan() {
   const navigate = useNavigate();
@@ -54,10 +80,9 @@ export default function Scan() {
   };
 
   const analyse = async () => {
-    alive.current = true;
     setError(null);
-    setPhase('uploading');
     setProgress(0);
+    setPhase('uploading');
     try {
       const created = await api.upload('/scans', file, setProgress);
       if (!alive.current) return;
@@ -68,7 +93,7 @@ export default function Scan() {
         if (!alive.current) return;
         setScan(s);
         if (s.status === 'done' || s.status === 'failed') {
-          setTimeout(() => alive.current && navigate(`/results/${s.id}`), 700);
+          navigate(`/results/${s.id}`);
           return;
         }
         await new Promise((r) => setTimeout(r, 800));
@@ -81,119 +106,69 @@ export default function Scan() {
     }
   };
 
-  const busy = phase !== 'idle';
+  const idle = phase === 'idle';
   const blocked = detected && (!detected.supported || detected.mismatch);
 
   return (
-    <div className="animate-fade-in">
-      <PageHeader
-        title="Universal File Scanner"
-        description="Drop any app, image, video, audio file, web page or PDF. MerkleTrust fingerprints it, checks it for tampering and hidden threats, and records a signed result you can verify later."
-      />
-      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-        <Card className="overflow-hidden">
-          {!busy && (
-            <label
-              htmlFor="file-input"
+    <>
+      <PageHeader title="Check a file"
+        description="Add an Android app to compare it with its approved version. Images, media, web pages and PDFs can be checked for hidden or unsafe content." />
+      <div className="grid gap-x-16 gap-y-12 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <Panel className="flex flex-col">
+          {idle && !file && (
+            <label htmlFor="file-input"
               onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
               onDragLeave={() => setDragging(false)}
               onDrop={(e) => { e.preventDefault(); setDragging(false); choose(e.dataTransfer.files[0]); }}
-              className={cx('m-4 flex cursor-pointer flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed px-6 py-14 text-center transition-all duration-200',
-                dragging ? 'scale-[1.01] border-emerald-400 bg-emerald-500/[0.07]' : 'border-white/10 hover:border-white/20 hover:bg-white/[0.02]')}
-            >
-              <input ref={inputRef} id="file-input" type="file" accept={ACCEPT} className="sr-only"
-                onChange={(e) => choose(e.target.files[0])} />
-              <span className={cx('grid size-14 place-items-center rounded-2xl ring-1 transition',
-                dragging ? 'bg-emerald-500/20 ring-emerald-400/50' : 'bg-white/[0.04] ring-white/10')}>
-                <UploadCloud className={cx('size-7 transition', dragging ? 'text-emerald-300 -translate-y-0.5' : 'text-zinc-400')} aria-hidden="true" />
-              </span>
-              <div>
-                <p className="text-base font-medium text-zinc-100">{dragging ? 'Release to add the file' : 'Drag & drop a file here'}</p>
-                <p className="mt-1 text-sm text-zinc-500">or <span className="text-emerald-400 underline-offset-2 hover:underline">browse your computer</span></p>
-              </div>
+              className={cx('m-2 flex min-h-72 flex-1 cursor-pointer flex-col items-start justify-end rounded-lg border border-dashed p-6 transition-colors sm:p-8',
+                'focus-within:border-accent', dragging ? 'border-accent bg-accent-wash' : 'border-line-strong hover:bg-page')}>
+              <input ref={inputRef} id="file-input" type="file" accept={ACCEPT} className="sr-only" onChange={(e) => choose(e.target.files[0])} />
+              <span className="text-xl">{dragging ? 'Drop to add this file' : 'Drop a file here'}</span>
+              <span className="mt-1 text-[15px] text-ink-2">or <span className="text-accent underline underline-offset-2">choose one from your computer</span></span>
+              <span className="mt-6 text-[13px] leading-5 text-ink-3">APK, PNG, JPG, GIF, WebP, MP4, MKV, WebM, MP3, WAV, M4A, HTML, JS or PDF</span>
             </label>
           )}
-
           {file && (
-            <div className="border-t border-white/[0.06] px-5 py-4">
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/[0.04] ring-1 ring-white/10">
-                  <FileUp className="size-5 text-zinc-300" aria-hidden="true" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-zinc-100">{file.name}</p>
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
-                    {bytes(file.size)}
-                    {detected && <FileTypeBadge category={detected.category} format={detected.format} />}
-                  </div>
-                </div>
-                {!busy && (
-                  <button type="button" onClick={reset} aria-label="Remove file"
-                    className="rounded-lg p-2 text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200">
-                    <X className="size-4" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-              {detected && !detected.supported && (
-                <p className="mt-3 flex items-start gap-2 text-xs text-amber-300">
-                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                  This file type isn’t supported yet. Choose one of the formats listed on the right.
-                </p>
-              )}
+            <div className="p-6 sm:p-8">
+              <p className="break-all text-xl">{file.name}</p>
+              <p className="mt-1 text-ink-2">{bytes(file.size)}{detected && `, ${FILE_TYPES[detected.category]}`}</p>
+              {detected && !detected.supported && <Notice tone="warn" className="mt-6">This file type cannot be checked. Choose an APK, image, audio or video file, web page or PDF.</Notice>}
               {detected?.mismatch && (
-                <p className="mt-3 flex items-start gap-2 text-xs text-amber-300">
-                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                  The file’s contents look like {detected.format}, which doesn’t match its extension. The server will refuse it — renamed files are a common disguise.
-                </p>
+                <Notice tone="warn" className="mt-6">
+                  The contents are {detected.format}, which does not match the file’s extension. The server refuses renamed files, because renaming is a common disguise.
+                </Notice>
               )}
-              {phase === 'idle' && (
-                <Button className="mt-4 w-full sm:w-auto" onClick={analyse} disabled={!detected || blocked}>
-                  <ShieldCheck className="size-4" aria-hidden="true" /> Analyze File
-                </Button>
+              {idle && (
+                <div className="mt-8 flex flex-wrap gap-2">
+                  <Button onClick={analyse} disabled={!detected || blocked}>Check this file</Button>
+                  <Button variant="secondary" onClick={reset}>Choose another</Button>
+                </div>
               )}
               {phase === 'uploading' && (
-                <div className="mt-4 space-y-2">
-                  <div className="flex justify-between text-xs text-zinc-400">
-                    <span>Uploading securely…</span><span>{Math.round(progress * 100)}%</span>
+                <div className="mt-8">
+                  <div className="flex justify-between text-ink-2"><span>Uploading</span><span className="font-mono tabular-nums">{Math.round(progress * 100)}%</span></div>
+                  <div className="mt-2 h-1 overflow-hidden rounded-full bg-sunk" role="progressbar" aria-label="Upload" aria-valuenow={Math.round(progress * 100)} aria-valuemin={0} aria-valuemax={100}>
+                    <div className="h-full origin-left bg-accent transition-transform" style={{ transform: `scaleX(${progress})` }} />
                   </div>
-                  <ProgressBar value={progress} />
                 </div>
               )}
+              {phase === 'analysing' && <div className="mt-8 border-t border-line pt-6"><ScanSteps scan={scan} /></div>}
             </div>
           )}
-
-          {phase === 'analysing' && (
-            <div className="border-t border-white/[0.06] px-5 py-5">
-              <p className="mb-3 text-sm font-medium text-zinc-200">Analysing your file</p>
-              <ScanSteps scan={scan} />
+          {error && <div className="px-6 pb-6 sm:px-8"><ErrorBox error={error} /></div>}
+        </Panel>
+        <Recent />
+      </div>
+      <Section title="What happens to it">
+        <dl className="grid gap-x-12 gap-y-6 md:grid-cols-3">
+          {HOW.map(([term, text]) => (
+            <div key={term} className="border-t border-line-strong pt-3">
+              <dt className="font-medium">{term}</dt>
+              <dd className="mt-1 leading-5 text-ink-2">{text}</dd>
             </div>
-          )}
-          {error && <div className="px-5 pb-5"><ErrorBox error={error} /></div>}
-        </Card>
-
-        <div className="space-y-6">
-          <Card>
-            <CardHeader title="Supported files" subtitle="The type is detected from the file’s contents, not just its name." />
-            <ul className="divide-y divide-white/[0.05] px-5 py-2 text-sm">
-              {SUPPORTED.map(([k, v]) => (
-                <li key={k} className="flex justify-between gap-3 py-2">
-                  <span className="text-zinc-300">{k}</span><span className="text-right text-xs text-zinc-500">{v}</span>
-                </li>
-              ))}
-            </ul>
-          </Card>
-        </div>
-      </div>
-
-      <div className="mt-6 grid gap-4 md:grid-cols-3">
-        {HOW.map(({ icon: Icon, title, text }) => (
-          <Card key={title} className="p-5">
-            <Icon className="mb-3 size-5 text-emerald-400" aria-hidden="true" />
-            <h3 className="text-sm font-semibold text-zinc-100">{title}</h3>
-            <p className="mt-1.5 text-sm leading-relaxed text-zinc-400">{text}</p>
-          </Card>
-        ))}
-      </div>
-    </div>
+          ))}
+        </dl>
+      </Section>
+    </>
   );
 }

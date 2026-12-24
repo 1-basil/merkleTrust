@@ -1,196 +1,167 @@
-import { useState } from 'react';
-import { AlertTriangle, Check, Copy, Info, Loader2 } from 'lucide-react';
-import { FILE_TYPES, SEVERITY_STYLE, TONES } from '../lib/format.js';
+import { useEffect, useState } from 'react';
+import { Check, Copy, Loader2 } from 'lucide-react';
+import { SEVERITY_TONE, TONES, shortHash } from '../lib/format.js';
 
 export function cx(...parts) {
   return parts.filter(Boolean).join(' ');
 }
 
-export function Card({ className, children, ...rest }) {
+export function PageHeader({ title, description, action }) {
+  useEffect(() => { document.title = `${title} · MerkleTrust`; }, [title]);
   return (
-    <section
-      className={cx('rounded-2xl border border-white/[0.07] bg-zinc-900/60 shadow-xl shadow-black/20 backdrop-blur',
-        className)}
-      {...rest}
-    >
+    <header className="mb-8 flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
+      <div>
+        <h1 className="text-[28px] leading-9 tracking-[-0.01em]">{title}</h1>
+        {description && <p className="mt-2 max-w-[64ch] text-[15px] leading-6 text-ink-2">{description}</p>}
+      </div>
+      {action}
+    </header>
+  );
+}
+
+export function Panel({ className, children, ...rest }) {
+  return <div className={cx('rounded-xl border border-line bg-surface', className)} {...rest}>{children}</div>;
+}
+
+export function Section({ title, note, action, children, className }) {
+  return (
+    <section className={cx('mt-12', className)}>
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
+        <div>
+          <h2 className="text-lg leading-6">{title}</h2>
+          {note && <p className="mt-1 max-w-[72ch] leading-5 text-ink-2">{note}</p>}
+        </div>
+        {action}
+      </div>
       {children}
     </section>
   );
 }
 
-export function CardHeader({ icon: Icon, title, subtitle, action }) {
-  return (
-    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.06] px-5 py-4">
-      <div className="flex min-w-0 items-start gap-3">
-        {Icon && (
-          <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-white/[0.04] ring-1 ring-white/10">
-            <Icon className="size-4 text-zinc-300" aria-hidden="true" />
-          </span>
-        )}
-        <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-zinc-100">{title}</h2>
-          {subtitle && <p className="mt-0.5 text-xs leading-relaxed text-zinc-400">{subtitle}</p>}
-        </div>
-      </div>
-      {action}
-    </div>
-  );
-}
+const BUTTON = {
+  primary: 'bg-ink text-white hover:bg-ink-2',
+  secondary: 'border border-line-strong bg-surface text-ink hover:bg-sunk',
+  danger: 'border border-line-strong bg-surface text-bad hover:bg-bad-wash',
+};
 
-export function PageHeader({ title, description, action }) {
-  return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-zinc-50 sm:text-3xl">{title}</h1>
-        {description && <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-zinc-400">{description}</p>}
-      </div>
-      {action}
-    </div>
-  );
-}
-
-export function Button({ variant = 'primary', className, children, loading, ...rest }) {
-  const styles = {
-    primary: 'bg-emerald-500 text-zinc-950 hover:bg-emerald-400 disabled:bg-emerald-500/40',
-    secondary: 'bg-white/[0.06] text-zinc-100 ring-1 ring-white/10 hover:bg-white/[0.1] disabled:opacity-50',
-    ghost: 'text-zinc-300 hover:bg-white/[0.06] hover:text-zinc-100',
-  };
+export function Button({ variant = 'primary', small, className, children, loading, disabled, ...rest }) {
   return (
     <button
       type="button"
-      className={cx('inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition',
-        'disabled:cursor-not-allowed', styles[variant], className)}
-      disabled={loading || rest.disabled}
+      disabled={loading || disabled}
+      className={cx('inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium',
+        'transition-[background-color,opacity,transform] active:scale-[0.98] disabled:opacity-50',
+        small ? 'h-8 px-3 text-[13px]' : 'h-10 px-4', BUTTON[variant], className)}
       {...rest}
     >
-      {loading && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+      {loading && <Loader2 className="size-4 animate-spin" strokeWidth={1.5} aria-hidden="true" />}
       {children}
     </button>
   );
 }
 
-export function Badge({ className, children }) {
+export function Tag({ tone = 'neutral', children, className }) {
+  const t = TONES[tone];
   return (
-    <span className={cx('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset',
-      className)}
-    >
+    <span className={cx('inline-flex h-6 items-center whitespace-nowrap rounded px-2 text-[13px] font-medium', t.wash, t.text, className)}>
       {children}
     </span>
   );
 }
 
-export function SeverityBadge({ severity }) {
-  return <Badge className={cx('capitalize', SEVERITY_STYLE[severity] || SEVERITY_STYLE.info)}>{severity}</Badge>;
-}
-
-export function ToneBadge({ tone, children, icon: Icon }) {
-  const t = TONES[tone] || TONES.neutral;
+export function Severity({ level }) {
+  const strong = level === 'critical' || level === 'medium';
+  const t = TONES[SEVERITY_TONE[level]] || TONES.neutral;
   return (
-    <Badge className={cx(t.text, t.bg, t.ring)}>
-      {Icon && <Icon className="size-3.5" aria-hidden="true" />}
-      {children}
-    </Badge>
-  );
-}
-
-export function FileTypeBadge({ category, format }) {
-  const t = FILE_TYPES[category] || FILE_TYPES.unknown;
-  const Icon = t.icon;
-  return (
-    <Badge className={t.tint}>
-      <Icon className="size-3.5" aria-hidden="true" />
-      {t.label}
-      {format && <span className="opacity-70">· {format}</span>}
-    </Badge>
-  );
-}
-
-export function Tooltip({ text, children }) {
-  return (
-    <span className="group relative inline-flex">
-      {children}
-      <span
-        role="tooltip"
-        className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-2 w-64 -translate-x-1/2 rounded-lg border border-white/10
-          bg-zinc-800 px-3 py-2 text-xs leading-relaxed text-zinc-200 opacity-0 shadow-xl transition group-hover:opacity-100
-          group-focus-within:opacity-100"
-      >
-        {text}
-      </span>
+    <span className={cx('inline-flex items-center gap-2 text-[13px] capitalize', t.text)}>
+      <span className={cx('size-2 rounded-[2px]', strong ? t.solid : 'border-[1.5px] border-current')} aria-hidden="true" />
+      {level}
     </span>
   );
 }
 
-export function InfoTip({ text }) {
+// A SHA-256 value drawn as a barcode: each byte sets one bar's width and the gap after it.
+// The same value always gives the same bars, so two fingerprints can be compared by eye.
+export function Barcode({ value, tone, className }) {
+  if (!/^[0-9a-f]{64}$/.test(value || '')) return null;
+  let x = 0;
+  const bars = value.match(/../g).map((hex) => {
+    const b = parseInt(hex, 16);
+    const bar = { x, w: 1 + (b >> 5) * 0.75 };
+    x += bar.w + 1.25 + (b & 7) * 0.5;
+    return bar;
+  });
   return (
-    <Tooltip text={text}>
-      <button type="button" className="rounded text-zinc-500 hover:text-zinc-300" aria-label={text}>
-        <Info className="size-3.5" aria-hidden="true" />
-      </button>
-    </Tooltip>
+    <svg viewBox={`0 0 ${x.toFixed(2)} 20`} preserveAspectRatio="none" aria-hidden="true"
+      className={cx('block h-5 w-44 shrink-0', TONES[tone]?.text || 'text-ink', className)}>
+      {bars.map((b) => <rect key={b.x} x={b.x} width={b.w} height="20" fill="currentColor" />)}
+    </svg>
   );
 }
 
-export function CopyHash({ value, display, className }) {
+export function Hash({ value, full, className }) {
   const [copied, setCopied] = useState(false);
-  if (!value) return <span className="font-mono text-xs text-zinc-500">—</span>;
+  if (!value) return <span className="text-ink-3">Not available</span>;
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(value);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    } catch { /* clipboard blocked */ }
+    } catch { /* clipboard blocked: the full value is in the title */ }
   };
+  const Icon = copied ? Check : Copy;
   return (
-    <button
-      type="button"
-      onClick={copy}
-      title={value}
-      className={cx('group inline-flex max-w-full items-center gap-2 rounded-md bg-black/30 px-2 py-1 font-mono text-xs text-zinc-300',
-        'ring-1 ring-white/10 transition hover:text-zinc-100 hover:ring-white/20', className)}
-    >
-      <span className="truncate">{display || value}</span>
-      {copied
-        ? <Check className="size-3.5 shrink-0 text-emerald-400" aria-label="Copied" />
-        : <Copy className="size-3.5 shrink-0 opacity-60 group-hover:opacity-100" aria-hidden="true" />}
+    <button type="button" onClick={copy} title={value} aria-label={copied ? 'Copied' : `Copy ${value}`}
+      className={cx('group inline-flex max-w-full items-center gap-2 rounded text-left font-mono text-[13px] text-ink-2 transition-colors hover:text-ink', className)}>
+      <span className={full ? 'break-all' : 'truncate'}>{full ? value : shortHash(value, 12)}</span>
+      <Icon className="size-3.5 shrink-0 text-ink-3 group-hover:text-ink" strokeWidth={1.5} aria-hidden="true" />
     </button>
   );
 }
 
-export function Spinner({ label = 'Loading…' }) {
+export function Filters({ options, value, onChange, label }) {
   return (
-    <div className="flex items-center justify-center gap-2 py-16 text-sm text-zinc-400" role="status">
-      <Loader2 className="size-4 animate-spin" aria-hidden="true" /> {label}
+    <div className="flex flex-wrap gap-1" role="group" aria-label={label}>
+      {options.map(([key, text, count]) => (
+        <button key={key} type="button" aria-pressed={value === key} onClick={() => onChange(key)}
+          className={cx('h-8 rounded-lg px-3 text-[13px] transition-colors',
+            value === key ? 'bg-ink text-white' : 'text-ink-2 hover:bg-sunk')}>
+          {text} <span className="font-mono tabular-nums opacity-70">{count}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export const FIELD = 'h-10 w-full rounded-lg border border-line-strong bg-surface px-3 text-ink placeholder:text-ink-3 '
+  + 'transition-colors focus:border-accent focus:outline-2 focus:outline-offset-0 focus:outline-accent-wash';
+
+export function Spinner({ label = 'Loading' }) {
+  return (
+    <div className="flex items-center gap-2 py-16 text-ink-3" role="status">
+      <Loader2 className="size-4 animate-spin" strokeWidth={1.5} aria-hidden="true" /> {label}
+    </div>
+  );
+}
+
+export function Notice({ tone = 'neutral', children, className, ...rest }) {
+  return (
+    <div className={cx('rounded-lg px-4 py-3 leading-5', TONES[tone].wash, TONES[tone].text, className)} {...rest}>
+      {children}
     </div>
   );
 }
 
 export function ErrorBox({ error, className }) {
   if (!error) return null;
-  return (
-    <div role="alert" className={cx('flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200', className)}>
-      <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-      <span>{error.message || String(error)}</span>
-    </div>
-  );
+  return <Notice tone="bad" role="alert" className={className}>{error.message || String(error)}</Notice>;
 }
 
-export function Empty({ icon: Icon, title, children }) {
+export function Empty({ title, children }) {
   return (
-    <div className="flex flex-col items-center gap-2 px-6 py-14 text-center">
-      {Icon && <Icon className="size-8 text-zinc-600" aria-hidden="true" />}
-      <p className="text-sm font-medium text-zinc-300">{title}</p>
-      {children && <p className="max-w-sm text-sm text-zinc-500">{children}</p>}
-    </div>
-  );
-}
-
-export function ProgressBar({ value, tone = 'good' }) {
-  return (
-    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]" role="progressbar"
-      aria-valuenow={Math.round(value * 100)} aria-valuemin={0} aria-valuemax={100}>
-      <div className="h-full rounded-full transition-all duration-300"
-        style={{ width: `${Math.round(value * 100)}%`, background: TONES[tone].stroke }} />
+    <div className="px-6 py-14">
+      <p className="text-[15px] font-medium">{title}</p>
+      {children && <div className="mt-1 max-w-[56ch] leading-5 text-ink-2">{children}</div>}
     </div>
   );
 }
